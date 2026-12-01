@@ -1,0 +1,1679 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+  type FC,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import {
+  AlertCircle,
+  BookOpen,
+  Calendar,
+  Eraser,
+  Flag,
+  Link2,
+  Pause,
+  Search,
+  Shuffle,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { adMobService, type AdConsentMode } from '../game/adMobService';
+import { craftAudio } from '../game/craftAudio';
+import {
+  clampBoardCoordinates,
+  clearWorkshopStorage,
+  createInitialWorkshopState,
+  DEFAULT_STARTER_PACK_ID,
+  filterDiscoveredElements,
+  findCachedRecipe,
+  findOverlappingToken,
+  hideElementInWorkshop,
+  isStarterElement,
+  loadPackWorkshopState,
+  loadWorkshopState,
+  normalizeElementId,
+  normalizePairKey,
+  registerCraftDiscovery,
+  restoreHiddenElements,
+  saveWorkshopState,
+  type BoardToken,
+  type CraftElement,
+  type StarterPackId,
+  type WorkshopState,
+} from '../game/craftEngine';
+import {
+  createDailyChallengeProgress,
+  DAILY_CHALLENGE_STORAGE_KEY,
+  getTodayDateKey,
+  loadDailyChallengeProgress,
+  recordChallengeMove,
+  saveDailyChallengeProgress,
+  type DailyChallengeProgress,
+} from '../game/dailyChallenge';
+import { fetchWithTimeout, isDeviceOnline } from '../game/networkGuard';
+import { loadBestWordChainStreak } from '../game/wordChain';
+import { AdMobBanner } from './AdMobBanner';
+import { AdMobOverlayModal } from './AdMobOverlayModal';
+import { CompendiumModal } from './CompendiumModal';
+import { CraftPauseModal } from './CraftPauseModal';
+import { CraftTitleOverlay, type TitleSectionId } from './CraftTitleOverlay';
+import { DailyChallengeModal } from './DailyChallengeModal';
+import { ReportElementModal } from './ReportElementModal';
+import { WordChainModal } from './WordChainModal';
+
+type ShellPhase = 'title' | 'playing' | 'paused' | 'word-chain';
+
+interface DiscoveryFeedback {
+  emoji: string;
+  name: string;
+  lore: string;
+  isNew: boolean;
+  isFirst: boolean;
+  fromLocalCache?: boolean;
+}
+
+interface ReportTarget {
+  id: string;
+  name: string;
+  emoji: string;
+}
+
+export const CraftGameShell: FC = () => {
+  const [phase, setPhase] = useState<ShellPhase>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('mode') === 'word-chain') {
+        return 'word-chain';
+      }
+      if (params.get('autostart') === '1') {
+        return 'playing';
+      }
+    }
+    return 'title';
+  });
+
+  const [workshop, setWorkshop] = useState<WorkshopState>(() => loadWorkshopState());
+  const workshopRef = useRef<WorkshopState>(workshop);
+  workshopRef.current = workshop;
+
+  const activePackId: StarterPackId = workshop.packId ?? DEFAULT_STARTER_PACK_ID;
+  const [titleSection, setTitleSection] = useState<TitleSectionId>(() =>
+    workshop.packId ?? DEFAULT_STARTER_PACK_ID
+  );
+  const [wordChainBestStreak, setWordChainBestStreak] = useState<number>(() =>
+    loadBestWordChainStreak()
+  );
+
+  const [dailyProgress, setDailyProgress] = useState<DailyChallengeProgress>(() =>
+    loadDailyChallengeProgress(workshop.packId ?? DEFAULT_STARTER_PACK_ID)
+  );
+  const prevSolvedAtRef = useRef<number | null>(dailyProgress.solvedAt);
+
+  const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
+  const [selectedDockElement, setSelectedDockElement] = useState<CraftElement | null>(null);
+  const [hoverTargetId, setHoverTargetId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterMode, setFilterMode] = useState<'all' | 'firsts' | 'recent'>('all');
+  const [muted, setMuted] = useState(false);
+  const [compendiumOpen, setCompendiumOpen] = useState(false);
+  const [dailyModalOpen, setDailyModalOpen] = useState(false);
+  const [wordChainOpen, setWordChainOpen] = useState(false);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+  const [feedback, setFeedback] = useState<DiscoveryFeedback | null>(null);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() => isDeviceOnline());
+  const [adConsent, setAdConsent] = useState<AdConsentMode>(() => adMobService.getConsent());
+
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const nextInstanceCounter = useRef(1);
+  const workshopSessionRef = useRef(1);
+  const activeCombineControllersRef = useRef<Set<AbortController>>(new Set());
+  const dragRef = useRef<{
+    instanceId: string;
+    startX: number;
+    startY: number;
+    tokenStartX: number;
+    tokenStartY: number;
+    moved: boolean;
+  } | null>(null);
+
+  const abortInFlightCombines = useCallback(() => {
+    workshopSessionRef.current += 1;
+    for (const controller of activeCombineControllersRef.current) {
+      controller.abort();
+    }
+    activeCombineControllersRef.current.clear();
+  }, []);
+
+  useEffect(() => {
+    void adMobService.initialize();
+    return () => {
+      abortInFlightCombines();
+    };
+  }, [abortInFlightCombines]);
+
+  const handleChangeAdConsent = useCallback((mode: AdConsentMode) => {
+    adMobService.setConsent(mode);
+    setAdConsent(mode);
+  }, []);
+
+  useEffect(() => {
+    document.body.dataset.state = phase;
+    if (phase === 'title') {
+      setWordChainBestStreak(loadBestWordChainStreak());
+    }
+  }, [phase]);
+
+  useEffect(() => {
+    saveWorkshopState(workshop);
+  }, [workshop]);
+
+  useEffect(() => {
+    saveDailyChallengeProgress(dailyProgress);
+  }, [dailyProgress]);
+
+  useEffect(() => {
+    const todayKey = getTodayDateKey();
+    if (dailyProgress.packId !== activePackId || dailyProgress.dateKey !== todayKey) {
+      const reloaded = loadDailyChallengeProgress(activePackId, todayKey);
+      prevSolvedAtRef.current = reloaded.solvedAt;
+      setDailyProgress(reloaded);
+    }
+  }, [activePackId, dailyProgress.dateKey, dailyProgress.packId]);
+
+  useEffect(() => {
+    const wasUnsolved = prevSolvedAtRef.current === null;
+    const isNowSolved = dailyProgress.solvedAt !== null;
+    prevSolvedAtRef.current = dailyProgress.solvedAt;
+    if (wasUnsolved && isNowSolved) {
+      const timer = window.setTimeout(() => setDailyModalOpen(true), 280);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [dailyProgress.solvedAt]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  const hiddenElementIds = useMemo(
+    () => workshop.hiddenElementIds ?? [],
+    [workshop.hiddenElementIds]
+  );
+
+  const hiddenSet = useMemo(
+    () => new Set(hiddenElementIds.map(normalizeElementId)),
+    [hiddenElementIds]
+  );
+
+  const visibleElements = useMemo(
+    () => workshop.elements.filter((el) => !hiddenSet.has(el.id)),
+    [hiddenSet, workshop.elements]
+  );
+
+  const visibleRecipes = useMemo(
+    () =>
+      workshop.recipes.filter(
+        (recipe) => !hiddenSet.has(normalizeElementId(recipe.resultName))
+      ),
+    [hiddenSet, workshop.recipes]
+  );
+
+  const firstDiscoveryCount = useMemo(
+    () => visibleElements.filter((el) => el.isFirstDiscovery).length,
+    [visibleElements]
+  );
+
+  const filteredElements = useMemo(
+    () => filterDiscoveredElements(workshop.elements, searchQuery, filterMode, hiddenElementIds),
+    [workshop.elements, searchQuery, filterMode, hiddenElementIds]
+  );
+
+  const createInstanceId = useCallback(() => {
+    nextInstanceCounter.current += 1;
+    return `tok-${Date.now()}-${nextInstanceCounter.current}`;
+  }, []);
+
+  const findNonOverlappingSpot = useCallback(
+    (existingTokens: BoardToken[], preferredX?: number, preferredY?: number) => {
+      const boardEl = boardRef.current;
+      const rect = boardEl ? boardEl.getBoundingClientRect() : null;
+      const boardW = rect && Number.isFinite(rect.width) && rect.width > 0 ? rect.width : 640;
+      const boardH = rect && Number.isFinite(rect.height) && rect.height > 0 ? rect.height : 440;
+
+      if (
+        typeof preferredX === 'number' &&
+        typeof preferredY === 'number' &&
+        Number.isFinite(preferredX) &&
+        Number.isFinite(preferredY)
+      ) {
+        const clamped = clampBoardCoordinates(preferredX, preferredY, boardW, boardH, 76, 46);
+        if (clamped) return clamped;
+      }
+
+      const baseX = boardW * 0.44;
+      const baseY = boardH * 0.44;
+      let foundX = baseX;
+      let foundY = baseY;
+
+      for (let step = 0; step < 24; step++) {
+        const angle = step * 1.15;
+        const radiusX = step === 0 ? 0 : 78 + step * 16;
+        const radiusY = step === 0 ? 0 : 50 + step * 11;
+        const candX = Math.min(
+          Math.max(84, Math.round(baseX + Math.cos(angle) * radiusX)),
+          Math.max(100, boardW - 96)
+        );
+        const candY = Math.min(
+          Math.max(52, Math.round(baseY + Math.sin(angle) * radiusY)),
+          Math.max(90, boardH - 72)
+        );
+        const overlaps = existingTokens.some(
+          (t) => Math.abs(t.x - candX) < 134 && Math.abs(t.y - candY) < 58
+        );
+        if (!overlaps) {
+          foundX = candX;
+          foundY = candY;
+          break;
+        }
+      }
+
+      return { x: foundX, y: foundY };
+    },
+    []
+  );
+
+  const synthesizePair = useCallback(
+    async (
+      firstName: string,
+      secondName: string,
+      options?: {
+        removeTokenIds?: string[];
+        restoreTokens?: BoardToken[];
+        spawnX?: number;
+        spawnY?: number;
+      }
+    ) => {
+      if (!firstName?.trim() || !secondName?.trim()) return;
+
+      const synthId = createInstanceId();
+      const removeSet = new Set(options?.removeTokenIds ?? []);
+
+      setSelectedTokenId(null);
+      setSelectedDockElement(null);
+      setHoverTargetId(null);
+      setErrorBanner(null);
+
+      // 1. Check local discovered-recipe cache BEFORE making any API call
+      const currentSnapshot = workshopRef.current;
+      const localHit = findCachedRecipe(currentSnapshot.recipes, firstName, secondName);
+      if (localHit) {
+        const hiddenIds = new Set(
+          (currentSnapshot.hiddenElementIds ?? []).map(normalizeElementId)
+        );
+        const resultHidden = hiddenIds.has(normalizeElementId(localHit.resultName));
+        const cachedName = resultHidden ? 'Dust' : localHit.resultName;
+        const cachedEmoji = resultHidden ? '🌫️' : localHit.resultEmoji;
+        const cachedLore = resultHidden
+          ? 'Hidden element substituted safely.'
+          : localHit.lore;
+        const cachedElement = currentSnapshot.elements.find(
+          (el) => el.id === normalizeElementId(cachedName)
+        );
+
+        craftAudio.playDiscovery(false, false);
+        setFeedback({
+          emoji: cachedEmoji,
+          name: cachedName,
+          lore: cachedLore,
+          isNew: false,
+          isFirst: false,
+          fromLocalCache: true,
+        });
+
+        setWorkshop((prev) => {
+          const remaining = prev.boardTokens.filter((t) => !removeSet.has(t.instanceId));
+          const spot = findNonOverlappingSpot(remaining, options?.spawnX, options?.spawnY);
+          return {
+            ...prev,
+            boardTokens: [
+              ...remaining,
+              {
+                instanceId: synthId,
+                elementId: normalizeElementId(cachedName),
+                name: cachedName,
+                emoji: cachedEmoji,
+                category: cachedElement?.category || 'Concept',
+                x: spot.x,
+                y: spot.y,
+                isSynthesizing: false,
+                justCreated: true,
+                isFirstDiscovery: Boolean(cachedElement?.isFirstDiscovery),
+              },
+            ],
+          };
+        });
+        if (!resultHidden) {
+          adMobService.recordGameplayAction();
+          setDailyProgress((prev) => recordChallengeMove(prev, cachedName, false).progress);
+        }
+        return;
+      }
+
+      // 2. Fail fast before calling network if the device is offline (prevents ANR / hung spinners)
+      if (!isDeviceOnline()) {
+        setIsOnline(false);
+        craftAudio.playError();
+        setErrorBanner(
+          'You are currently offline. Previously discovered recipes remain playable, or reconnect to discover new elements.'
+        );
+        return;
+      }
+
+      // 3. Otherwise show pulsing synthesis badge and request /api/combine with AbortController timeout
+      const activeSession = workshopSessionRef.current;
+      const currentPackId: StarterPackId =
+        currentSnapshot.packId ?? DEFAULT_STARTER_PACK_ID;
+      const controller = new AbortController();
+      activeCombineControllersRef.current.add(controller);
+
+      setWorkshop((prev) => {
+        const remaining = prev.boardTokens.filter((t) => !removeSet.has(t.instanceId));
+        const spot = findNonOverlappingSpot(remaining, options?.spawnX, options?.spawnY);
+
+        return {
+          ...prev,
+          boardTokens: [
+            ...remaining,
+            {
+              instanceId: synthId,
+              elementId: 'synthesizing',
+              name: `${firstName} + ${secondName}...`,
+              emoji: '⏳',
+              category: 'Alchemy',
+              x: spot.x,
+              y: spot.y,
+              isSynthesizing: true,
+            },
+          ],
+        };
+      });
+
+      try {
+        const res = await fetchWithTimeout('/api/combine', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            item1: firstName,
+            item2: secondName,
+            packId: currentPackId,
+          }),
+          timeoutMs: 18000,
+          signal: controller.signal,
+        });
+
+        if (workshopSessionRef.current !== activeSession || controller.signal.aborted) {
+          return;
+        }
+
+        const payload = (await res.json().catch(() => ({}))) as {
+          name?: string;
+          emoji?: string;
+          category?: string;
+          lore?: string;
+          source?: 'seed' | 'cache' | 'gemini' | 'fallback';
+          isNewDiscovery?: boolean;
+          error?: string;
+        };
+
+        if (workshopSessionRef.current !== activeSession || controller.signal.aborted) {
+          return;
+        }
+
+        if (!res.ok || !payload.name) {
+          throw new Error(payload.error || `Combine request failed (${res.status}).`);
+        }
+
+        const outcome = {
+          name: payload.name,
+          emoji: payload.emoji || '✨',
+          category: payload.category || 'Concept',
+          lore: payload.lore || `Forged from ${firstName} and ${secondName}.`,
+          source: payload.source || 'gemini',
+          isNewDiscovery: Boolean(payload.isNewDiscovery),
+        };
+
+        const outcomeId = normalizeElementId(outcome.name);
+        const latestSnapshot = workshopRef.current;
+        const wasAlreadyKnown = latestSnapshot.elements.some((el) => el.id === outcomeId);
+        const isOutcomeHidden = (latestSnapshot.hiddenElementIds ?? []).some(
+          (id) => normalizeElementId(id) === outcomeId
+        );
+        const existingElement = latestSnapshot.elements.find((el) => el.id === outcomeId);
+        const displayName = existingElement?.name ?? outcome.name.trim();
+        const displayEmoji = existingElement?.emoji ?? outcome.emoji;
+        const displayLore = existingElement?.lore ?? outcome.lore;
+        const isFirstCelebration =
+          outcome.isNewDiscovery || Boolean(existingElement?.isFirstDiscovery);
+
+        setWorkshop((prev) => {
+          const registered = registerCraftDiscovery(
+            prev.elements,
+            prev.recipes,
+            firstName,
+            secondName,
+            outcome
+          );
+
+          const prevHidden = new Set((prev.hiddenElementIds ?? []).map(normalizeElementId));
+          const isHidden = prevHidden.has(registered.element.id);
+
+          return {
+            ...prev,
+            elements: registered.elements,
+            recipes: registered.recipes,
+            boardTokens: isHidden
+              ? prev.boardTokens.filter((t) => t.instanceId !== synthId)
+              : prev.boardTokens.map((t) =>
+                  t.instanceId === synthId
+                    ? {
+                        instanceId: synthId,
+                        elementId: registered.element.id,
+                        name: registered.element.name,
+                        emoji: registered.element.emoji,
+                        category: registered.element.category,
+                        x: t.x,
+                        y: t.y,
+                        isSynthesizing: false,
+                        justCreated: true,
+                        isFirstDiscovery: outcome.isNewDiscovery,
+                      }
+                    : t
+                ),
+          };
+        });
+
+        craftAudio.playDiscovery(
+          !isOutcomeHidden && !wasAlreadyKnown,
+          !isOutcomeHidden && isFirstCelebration
+        );
+
+        setFeedback({
+          emoji: isOutcomeHidden ? '🌫️' : displayEmoji,
+          name: isOutcomeHidden ? 'Dust' : displayName,
+          lore: isOutcomeHidden ? 'Hidden element substituted safely.' : displayLore,
+          isNew: !isOutcomeHidden && !wasAlreadyKnown,
+          isFirst: !isOutcomeHidden && outcome.isNewDiscovery,
+        });
+
+        if (!isOutcomeHidden) {
+          adMobService.recordGameplayAction();
+          setDailyProgress((prev) =>
+            recordChallengeMove(prev, outcome.name, !wasAlreadyKnown).progress
+          );
+        }
+      } catch (err) {
+        if (workshopSessionRef.current !== activeSession || controller.signal.aborted) {
+          return;
+        }
+        craftAudio.playError();
+        const message =
+          err instanceof Error ? err.message : 'Unable to combine those elements.';
+        setErrorBanner(message);
+        setWorkshop((prev) => {
+          const hadSynth = prev.boardTokens.some((t) => t.instanceId === synthId);
+          return {
+            ...prev,
+            boardTokens: [
+              ...prev.boardTokens.filter((t) => t.instanceId !== synthId),
+              ...(hadSynth ? (options?.restoreTokens ?? []) : []),
+            ],
+          };
+        });
+      } finally {
+        activeCombineControllersRef.current.delete(controller);
+      }
+    },
+    [createInstanceId, findNonOverlappingSpot]
+  );
+
+  const combineTokens = useCallback(
+    async (firstToken: BoardToken | null | undefined, secondToken: BoardToken | null | undefined) => {
+      if (!firstToken || !secondToken) return;
+      if (firstToken.isSynthesizing || secondToken.isSynthesizing) return;
+      const midX = Math.round((firstToken.x + secondToken.x) * 0.5);
+      const midY = Math.round((firstToken.y + secondToken.y) * 0.5);
+      await synthesizePair(firstToken.name, secondToken.name, {
+        removeTokenIds: [firstToken.instanceId, secondToken.instanceId],
+        restoreTokens: [
+          { ...firstToken, x: Math.max(56, midX - 60), y: midY },
+          { ...secondToken, x: midX + 60, y: midY },
+        ],
+        spawnX: midX,
+        spawnY: midY,
+      });
+    },
+    [synthesizePair]
+  );
+
+  const spawnElementOnBoard = useCallback(
+    (element: CraftElement | null | undefined, customX?: number, customY?: number) => {
+      if (!element) return;
+      craftAudio.playPlace();
+      setWorkshop((prev) => {
+        const spot = findNonOverlappingSpot(prev.boardTokens, customX, customY);
+        const newToken: BoardToken = {
+          instanceId: createInstanceId(),
+          elementId: element.id,
+          name: element.name,
+          emoji: element.emoji,
+          category: element.category,
+          x: spot.x,
+          y: spot.y,
+          isFirstDiscovery: element.isFirstDiscovery,
+        };
+        return {
+          ...prev,
+          boardTokens: [...prev.boardTokens, newToken],
+        };
+      });
+    },
+    [createInstanceId, findNonOverlappingSpot]
+  );
+
+  const handleDockElementClick = useCallback(
+    (el: CraftElement) => {
+      if (!el?.id) return;
+      // 1. If a workbench token is selected, combine it with this dock element
+      if (selectedTokenId) {
+        const boardToken = workshopRef.current.boardTokens.find(
+          (t) => t?.instanceId === selectedTokenId
+        );
+        if (boardToken && !boardToken.isSynthesizing) {
+          void synthesizePair(boardToken.name, el.name, {
+            removeTokenIds: [boardToken.instanceId],
+            restoreTokens: [boardToken],
+            spawnX: boardToken.x,
+            spawnY: boardToken.y,
+          });
+          return;
+        }
+      }
+
+      // 2. If another (or same!) dock item was already selected, combine them immediately
+      if (selectedDockElement) {
+        void synthesizePair(selectedDockElement.name, el.name);
+        return;
+      }
+
+      // 3. Otherwise select this dock item so clicking a second item combines (or clicking workbench places it)
+      craftAudio.playPlace();
+      setSelectedTokenId(null);
+      setSelectedDockElement(el);
+    },
+    [selectedDockElement, selectedTokenId, synthesizePair]
+  );
+
+  const handleOpenReport = useCallback((idOrName: string, name: string, emoji: string) => {
+    const id = normalizeElementId(idOrName);
+    if (!id || isStarterElement(id)) return;
+    setReportTarget({ id, name, emoji });
+  }, []);
+
+  const handleConfirmReportHide = useCallback(
+    (_reason: string) => {
+      const target = reportTarget;
+      if (!target) return;
+
+      setWorkshop((prev) => hideElementInWorkshop(prev, target.id));
+      setSelectedDockElement((prev) =>
+        prev && normalizeElementId(prev.id) === target.id ? null : prev
+      );
+      setSelectedTokenId(null);
+      setHoverTargetId(null);
+      setFeedback((prev) =>
+        prev && normalizeElementId(prev.name) === target.id ? null : prev
+      );
+      setReportTarget(null);
+
+      // Zero-PII moderation notice to backend quarantine cache (non-blocking, skips offline)
+      if (isDeviceOnline()) {
+        void fetchWithTimeout('/api/report', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ elementName: target.name }),
+          timeoutMs: 5000,
+        }).catch(() => {
+          // Local hiding already succeeded
+        });
+      }
+    },
+    [reportTarget]
+  );
+
+  const handleRestoreHidden = useCallback(() => {
+    setWorkshop((prev) => restoreHiddenElements(prev));
+  }, []);
+
+  const handleRandomMix = useCallback(() => {
+    const pool = visibleElements.filter((el) => el.id !== 'dust');
+    const sourcePool = pool.length > 0 ? pool : visibleElements;
+    if (sourcePool.length === 0) return;
+
+    const knownKeys = new Set(workshopRef.current.recipes.map((r) => r.pairKey));
+    const uncraftedPairs: Array<[CraftElement, CraftElement]> = [];
+
+    for (let i = 0; i < sourcePool.length; i++) {
+      for (let j = i; j < sourcePool.length; j++) {
+        const a = sourcePool[i];
+        const b = sourcePool[j];
+        if (!knownKeys.has(normalizePairKey(a.name, b.name))) {
+          uncraftedPairs.push([a, b]);
+        }
+      }
+    }
+
+    if (uncraftedPairs.length > 0) {
+      const [first, second] =
+        uncraftedPairs[Math.floor(Math.random() * uncraftedPairs.length)];
+      void synthesizePair(first.name, second.name);
+      return;
+    }
+
+    const first = sourcePool[Math.floor(Math.random() * sourcePool.length)];
+    const second = sourcePool[Math.floor(Math.random() * sourcePool.length)];
+    void synthesizePair(first.name, second.name);
+  }, [synthesizePair, visibleElements]);
+
+  const removeBoardToken = useCallback((instanceId: string) => {
+    if (!instanceId) return;
+    setWorkshop((prev) => ({
+      ...prev,
+      boardTokens: prev.boardTokens.filter((t) => t.instanceId !== instanceId),
+    }));
+    setSelectedTokenId((prev) => (prev === instanceId ? null : prev));
+  }, []);
+
+  const duplicateBoardToken = useCallback(
+    (token: BoardToken | null | undefined) => {
+      if (!token || token.isSynthesizing) return;
+      craftAudio.playPlace();
+      setWorkshop((prev) => {
+        const spot = findNonOverlappingSpot(prev.boardTokens, token.x + 28, token.y + 24);
+        const copy: BoardToken = {
+          ...token,
+          instanceId: createInstanceId(),
+          x: spot.x,
+          y: spot.y,
+          justCreated: false,
+        };
+        return {
+          ...prev,
+          boardTokens: [...prev.boardTokens, copy],
+        };
+      });
+    },
+    [createInstanceId, findNonOverlappingSpot]
+  );
+
+  const handleClearBoard = useCallback(() => {
+    dragRef.current = null;
+    setSelectedTokenId(null);
+    setSelectedDockElement(null);
+    setHoverTargetId(null);
+    setWorkshop((prev) => ({ ...prev, boardTokens: [] }));
+  }, []);
+
+  const handleResetDailyChallenge = useCallback(() => {
+    const freshDaily = createDailyChallengeProgress(activePackId, getTodayDateKey());
+    prevSolvedAtRef.current = null;
+    setDailyProgress(freshDaily);
+  }, [activePackId]);
+
+  const handleSwitchPack = useCallback(
+    (nextPackId: StarterPackId) => {
+      const currentPackId = workshopRef.current.packId ?? DEFAULT_STARTER_PACK_ID;
+      if (nextPackId === currentPackId) {
+        return;
+      }
+      abortInFlightCombines();
+      dragRef.current = null;
+      saveWorkshopState(workshopRef.current);
+      const nextWorkshop = loadPackWorkshopState(nextPackId);
+      const nextDaily = loadDailyChallengeProgress(nextPackId, getTodayDateKey());
+      prevSolvedAtRef.current = nextDaily.solvedAt;
+      setWorkshop(nextWorkshop);
+      setDailyProgress(nextDaily);
+      setSelectedTokenId(null);
+      setSelectedDockElement(null);
+      setHoverTargetId(null);
+      setFeedback(null);
+      setErrorBanner(null);
+      setReportTarget(null);
+      setDailyModalOpen(false);
+      void adMobService.maybeShowInterstitial('pack_switch');
+    },
+    [abortInFlightCombines]
+  );
+
+  const handleResetWorkshop = useCallback(() => {
+    abortInFlightCombines();
+    dragRef.current = null;
+    clearWorkshopStorage();
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.removeItem(DAILY_CHALLENGE_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage access restriction
+    }
+    const fresh = createInitialWorkshopState(activePackId);
+    const freshDaily = createDailyChallengeProgress(activePackId, getTodayDateKey());
+    prevSolvedAtRef.current = null;
+    setWorkshop(fresh);
+    setDailyProgress(freshDaily);
+    setSelectedTokenId(null);
+    setSelectedDockElement(null);
+    setHoverTargetId(null);
+    setFeedback(null);
+    setErrorBanner(null);
+    setReportTarget(null);
+    setPhase('playing');
+  }, [abortInFlightCombines, activePackId]);
+
+  const handleToggleMute = useCallback(() => {
+    setMuted(craftAudio.toggleMuted());
+  }, []);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (adMobService.getActiveTestAd()) {
+        return;
+      }
+
+      if (reportTarget) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          setReportTarget(null);
+        }
+        return;
+      }
+
+      if (dailyModalOpen) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          setDailyModalOpen(false);
+        }
+        return;
+      }
+
+      if (compendiumOpen) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          setCompendiumOpen(false);
+        }
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      if (
+        phase === 'word-chain' ||
+        wordChainOpen ||
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      if (e.code === 'KeyM' && !e.repeat) {
+        handleToggleMute();
+        return;
+      }
+
+      if (phase === 'title') {
+        const isInteractiveFocus = Boolean(
+          target?.closest('button, a, [role="button"], select, summary')
+        );
+        if (!isInteractiveFocus && (e.code === 'Enter' || e.code === 'Space') && !e.repeat) {
+          e.preventDefault();
+          setPhase(titleSection === 'word-chain' ? 'word-chain' : 'playing');
+        }
+        return;
+      }
+
+      if (phase === 'playing' && (e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
+        e.preventDefault();
+        if (selectedDockElement || selectedTokenId) {
+          setSelectedDockElement(null);
+          setSelectedTokenId(null);
+        } else {
+          setPhase('paused');
+        }
+        return;
+      }
+
+      if (phase === 'paused' && (e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
+        e.preventDefault();
+        setPhase('playing');
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    compendiumOpen,
+    dailyModalOpen,
+    handleToggleMute,
+    phase,
+    reportTarget,
+    selectedDockElement,
+    selectedTokenId,
+    titleSection,
+    wordChainOpen,
+  ]);
+
+  // Token Pointer Drag + Tap-to-Combine Handlers (strict null/bounds checks for fast swipes)
+  const handleTokenPointerDown = (
+    e: ReactPointerEvent<HTMLButtonElement>,
+    token: BoardToken | null | undefined
+  ) => {
+    if (!e || !token || token.isSynthesizing || e.button === 2) return;
+    if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
+    e.stopPropagation();
+
+    const target = e.currentTarget;
+    if (target && typeof target.setPointerCapture === 'function' && typeof e.pointerId === 'number') {
+      try {
+        target.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer already detached during rapid swipe
+      }
+    }
+
+    dragRef.current = {
+      instanceId: token.instanceId,
+      startX: e.clientX,
+      startY: e.clientY,
+      tokenStartX: Number.isFinite(token.x) ? token.x : 180,
+      tokenStartY: Number.isFinite(token.y) ? token.y : 190,
+      moved: false,
+    };
+  };
+
+  const handleTokenPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const drag = dragRef.current;
+    if (!drag || !e) return;
+    if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
+
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+
+    if (!drag.moved && Math.hypot(dx, dy) > 6) {
+      drag.moved = true;
+      setSelectedTokenId(null);
+      setSelectedDockElement(null);
+    }
+    if (!drag.moved) return;
+
+    const boardEl = boardRef.current;
+    if (!boardEl) return;
+    const rect = boardEl.getBoundingClientRect();
+    const clamped = clampBoardCoordinates(
+      drag.tokenStartX + dx,
+      drag.tokenStartY + dy,
+      rect?.width,
+      rect?.height,
+      72,
+      36
+    );
+    if (!clamped) return;
+
+    const currentTokens = workshopRef.current?.boardTokens;
+    if (Array.isArray(currentTokens)) {
+      const overlap = findOverlappingToken(currentTokens, drag.instanceId, clamped.x, clamped.y);
+      setHoverTargetId(overlap ? overlap.instanceId : null);
+    }
+
+    setWorkshop((prev) => {
+      if (!prev || !Array.isArray(prev.boardTokens)) return prev;
+      return {
+        ...prev,
+        boardTokens: prev.boardTokens.map((t) =>
+          t.instanceId === drag.instanceId ? { ...t, x: clamped.x, y: clamped.y } : t
+        ),
+      };
+    });
+  };
+
+  const handleTokenPointerUp = (
+    e: ReactPointerEvent<HTMLButtonElement>,
+    token: BoardToken | null | undefined
+  ) => {
+    const drag = dragRef.current;
+    dragRef.current = null;
+
+    const targetEl = e?.currentTarget ?? null;
+    if (
+      targetEl &&
+      typeof targetEl.hasPointerCapture === 'function' &&
+      typeof targetEl.releasePointerCapture === 'function' &&
+      typeof e?.pointerId === 'number'
+    ) {
+      try {
+        if (targetEl.hasPointerCapture(e.pointerId)) {
+          targetEl.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore lost pointer capture on fast swipe
+      }
+    }
+
+    if (!drag || !token) {
+      setHoverTargetId(null);
+      return;
+    }
+
+    const latestTokens = workshopRef.current?.boardTokens;
+    if (!Array.isArray(latestTokens)) {
+      setHoverTargetId(null);
+      return;
+    }
+
+    if (drag.moved) {
+      const currentDragged = latestTokens.find((t) => t?.instanceId === token.instanceId);
+      if (currentDragged && !currentDragged.isSynthesizing) {
+        const dropTarget = findOverlappingToken(
+          latestTokens,
+          currentDragged.instanceId,
+          currentDragged.x,
+          currentDragged.y
+        );
+        if (dropTarget && !dropTarget.isSynthesizing) {
+          void combineTokens(currentDragged, dropTarget);
+        }
+      }
+      setHoverTargetId(null);
+      return;
+    }
+
+    // If a dock element was selected, combine dock element + clicked board token
+    if (selectedDockElement) {
+      void synthesizePair(selectedDockElement.name, token.name, {
+        removeTokenIds: [token.instanceId],
+        restoreTokens: [token],
+        spawnX: token.x,
+        spawnY: token.y,
+      });
+      return;
+    }
+
+    // Tap/click two board tokens -> combine
+    if (selectedTokenId && selectedTokenId !== token.instanceId) {
+      const first = latestTokens.find((t) => t?.instanceId === selectedTokenId);
+      if (first && !first.isSynthesizing) {
+        void combineTokens(first, token);
+        return;
+      }
+    }
+    setSelectedTokenId((prev) => (prev === token.instanceId ? null : token.instanceId));
+  };
+
+  const handleTokenPointerCancel = () => {
+    dragRef.current = null;
+    setHoverTargetId(null);
+  };
+
+  // HTML5 Drag from Sidebar Dock onto Workbench (with strict null-checks on drag targets)
+  const handleDockDragStart = (
+    e: ReactDragEvent<HTMLButtonElement>,
+    el: CraftElement | null | undefined
+  ) => {
+    if (!e?.dataTransfer || !el?.id) return;
+    e.dataTransfer.setData('application/ai-craft-element', el.id);
+    e.dataTransfer.effectAllowed = 'copy';
+  };
+
+  const handleWorkbenchDrop = (e: ReactDragEvent<HTMLElement>) => {
+    if (!e) return;
+    e.preventDefault();
+
+    const dataTransfer = e.dataTransfer;
+    if (!dataTransfer) return;
+
+    const elementId = dataTransfer.getData('application/ai-craft-element');
+    if (!elementId) return;
+
+    const currentSnapshot = workshopRef.current;
+    const element = currentSnapshot?.elements.find((el) => el?.id === elementId) ?? null;
+    if (!element || hiddenSet.has(element.id)) return;
+
+    const boardEl = boardRef.current;
+    if (!boardEl) return;
+    const rect = boardEl.getBoundingClientRect();
+    if (!rect || !Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width <= 0 || rect.height <= 0) {
+      return;
+    }
+
+    const clamped = clampBoardCoordinates(
+      e.clientX - rect.left,
+      e.clientY - rect.top,
+      rect.width,
+      rect.height,
+      72,
+      36
+    );
+    if (!clamped) return;
+
+    const overlap = findOverlappingToken(
+      currentSnapshot.boardTokens,
+      '__dock_drop__',
+      clamped.x,
+      clamped.y,
+      76
+    );
+    if (overlap && !overlap.isSynthesizing) {
+      void synthesizePair(overlap.name, element.name, {
+        removeTokenIds: [overlap.instanceId],
+        restoreTokens: [overlap],
+        spawnX: overlap.x,
+        spawnY: overlap.y,
+      });
+      return;
+    }
+
+    spawnElementOnBoard(element, clamped.x, clamped.y);
+  };
+
+  if (phase === 'title') {
+    return (
+      <>
+        <CraftTitleOverlay
+          selectedSection={titleSection}
+          packId={activePackId}
+          discoveredCount={visibleElements.length}
+          wordChainBestStreak={wordChainBestStreak}
+          muted={muted}
+          onSelectPack={(nextPackId) => {
+            setTitleSection(nextPackId);
+            handleSwitchPack(nextPackId);
+          }}
+          onSelectWordChain={() => setTitleSection('word-chain')}
+          onStart={() => setPhase(titleSection === 'word-chain' ? 'word-chain' : 'playing')}
+          onToggleMute={handleToggleMute}
+        />
+        <AdMobOverlayModal />
+      </>
+    );
+  }
+
+  if (phase === 'word-chain') {
+    return (
+      <>
+        <WordChainModal
+          mode="section"
+          isOnline={isOnline}
+          muted={muted}
+          footerBanner={
+            <AdMobBanner
+              isOnline={isOnline}
+              consent={adConsent}
+              onOpenAdPreferences={() =>
+                handleChangeAdConsent(
+                  adConsent === 'personalized' ? 'non-personalized' : 'personalized'
+                )
+              }
+            />
+          }
+          onToggleMute={handleToggleMute}
+          onSwitchToAlchemy={() => {
+            setTitleSection('classic');
+            handleSwitchPack('classic');
+            setPhase('playing');
+          }}
+          onClose={() => {
+            setWordChainBestStreak(loadBestWordChainStreak());
+            setPhase('title');
+          }}
+        />
+        <AdMobOverlayModal />
+      </>
+    );
+  }
+
+  return (
+    <main className="w-screen h-screen overflow-hidden bg-[#111620] text-[#F4EFE6] flex flex-col">
+      {/* Compact Game Shell Top Bar */}
+      <header className="shrink-0 flex items-center justify-between gap-1.5 sm:gap-3 px-2.5 sm:px-4 py-2.5 bg-[#141923] border-b border-[#F4EFE6]/10">
+        <div className="flex items-center gap-2 sm:gap-4 shrink-0">
+          <div className="hidden sm:flex items-center gap-2 shrink-0">
+            <span className="font-display font-bold text-lg tracking-tight text-[#F4EFE6]">
+              AI Craft
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm text-[#CBD5E1] whitespace-nowrap">
+            <span aria-label={`Discovered elements: ${visibleElements.length}`}>
+              <span className="hidden sm:inline">Discovered </span>
+              <span className="sm:hidden" aria-hidden="true">✨</span>
+              <strong data-testid="discovered-count" className="font-mono-tabular text-[#FBBF24]">
+                {visibleElements.length}
+              </strong>
+            </span>
+            <span aria-hidden="true" className="hidden sm:inline opacity-40">·</span>
+            <span className="hidden sm:inline">
+              AI Firsts{' '}
+              <strong className="font-mono-tabular text-[#14B8A6]">
+                {firstDiscoveryCount}
+              </strong>
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {!isOnline && (
+            <span
+              data-testid="offline-badge"
+              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-[#2A171B] border border-[#EF4444]/40 text-xs font-semibold text-[#FECACA] whitespace-nowrap shrink-0"
+            >
+              <WifiOff className="w-3.5 h-3.5 text-[#F87171]" />
+              <span className="hidden sm:inline">Offline · Cache Only</span>
+              <span className="sm:hidden">Offline</span>
+            </span>
+          )}
+
+          <button
+            type="button"
+            data-testid="daily-challenge-btn"
+            onClick={() => setDailyModalOpen(true)}
+            aria-label={`Daily challenge: Craft ${dailyProgress.targetName}, ${dailyProgress.moves} moves`}
+            className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              dailyProgress.solvedAt !== null
+                ? 'bg-[#12332D] hover:bg-[#164139] border-[#14B8A6]/50 text-[#99F6E4]'
+                : 'bg-[#181F2C] hover:bg-[#232C3D] border-[#E07A38]/45 text-[#F4EFE6]'
+            }`}
+          >
+            <Calendar className="w-3.5 h-3.5 text-[#E07A38] hidden sm:inline" />
+            <span aria-hidden="true">{dailyProgress.targetEmoji}</span>
+            <span className="max-w-[58px] sm:max-w-none truncate">{dailyProgress.targetName}</span>
+            <span className="font-mono-tabular text-[#FBBF24]">
+              {dailyProgress.solvedAt !== null ? '✓' : `·${dailyProgress.moves}`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="word-chain-btn"
+            onClick={() => setWordChainOpen(true)}
+            aria-label="Open Word Chain mode"
+            className="inline-flex items-center justify-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#14B8A6]/40 text-xs font-semibold text-[#F4EFE6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Link2 className="w-3.5 h-3.5 text-[#14B8A6]" />
+            <span className="hidden sm:inline">Word Chain</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCompendiumOpen(true)}
+            aria-label={`Recipes (${visibleRecipes.length})`}
+            className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-xs font-semibold text-[#F4EFE6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[#FBBF24]" />
+            <span className="hidden sm:inline">Recipes</span>
+            <span className="font-mono-tabular">({visibleRecipes.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleClearBoard}
+            aria-label="Clear workbench"
+            title="Clear Table"
+            className="inline-flex items-center justify-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-xs font-semibold text-[#E7DFD3] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Eraser className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Clear</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleMute}
+            aria-label={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
+            className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-[#F4EFE6] transition-colors cursor-pointer"
+          >
+            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPhase('paused')}
+            aria-label="Pause workshop (P or Escape)"
+            className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-[#F4EFE6] transition-colors cursor-pointer"
+          >
+            <Pause className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main 2-Zone Workspace: Workbench (left/top) + Element Dock (right/bottom) */}
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+        {/* Alchemy Workbench */}
+        <section
+          ref={boardRef}
+          data-testid="alchemy-workbench"
+          onDragOver={(e) => {
+            if (!e) return;
+            e.preventDefault();
+            if (e.dataTransfer) {
+              e.dataTransfer.dropEffect = 'copy';
+            }
+          }}
+          onDrop={handleWorkbenchDrop}
+          onClick={(e) => {
+            if (selectedDockElement) {
+              const boardEl = boardRef.current;
+              const rect = boardEl ? boardEl.getBoundingClientRect() : null;
+              const clickX = rect && Number.isFinite(e.clientX) ? e.clientX - rect.left : undefined;
+              const clickY = rect && Number.isFinite(e.clientY) ? e.clientY - rect.top : undefined;
+              spawnElementOnBoard(selectedDockElement, clickX, clickY);
+              setSelectedDockElement(null);
+            } else {
+              setSelectedTokenId(null);
+            }
+          }}
+          className="relative flex-1 min-h-[280px] overflow-hidden bg-[#111620]"
+          style={{
+            backgroundImage:
+              'radial-gradient(rgba(244, 239, 230, 0.1) 1px, transparent 1px)',
+            backgroundSize: '26px 26px',
+          }}
+        >
+          {/* Quiet Instruction Guide when empty */}
+          {workshop.boardTokens.length === 0 && !selectedDockElement && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none p-6">
+              <p className="text-sm text-[#94A3B8] text-center max-w-xs">
+                Click two items in the sidebar, or drag elements onto the workbench to combine.
+              </p>
+            </div>
+          )}
+
+          {/* Selected Dock Element Helper Prompt */}
+          {selectedDockElement && (
+            <div className="absolute top-3 left-3 right-3 sm:left-4 sm:right-auto pointer-events-auto inline-flex items-center gap-2.5 px-3.5 py-2 rounded-lg bg-[#181F2C]/95 border border-[#14B8A6]/45 text-xs text-[#E7DFD3] shadow-lg">
+              <span>
+                Selected{' '}
+                <strong className="text-[#F4EFE6]">
+                  {selectedDockElement.emoji} {selectedDockElement.name}
+                </strong>{' '}
+                — click a second element to combine, or click empty space to place
+              </span>
+              <button
+                type="button"
+                aria-label="Cancel selection"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedDockElement(null);
+                }}
+                className="text-[#94A3B8] hover:text-[#F4EFE6] p-0.5 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Active Board Tokens */}
+          {workshop.boardTokens.map((token) => {
+            if (!token || hiddenSet.has(normalizeElementId(token.elementId))) {
+              return null;
+            }
+            const isSelected = selectedTokenId === token.instanceId;
+            const isDropTarget = hoverTargetId === token.instanceId;
+
+            return (
+              <div
+                key={token.instanceId}
+                data-testid={`board-token-${token.elementId}`}
+                style={{
+                  transform: `translate3d(${token.x}px, ${token.y}px, 0) translate(-50%, -50%)`,
+                }}
+                className={`absolute top-0 left-0 select-none touch-none inline-flex items-center min-h-[44px] rounded-lg border transition-colors ${
+                  token.isSynthesizing
+                    ? 'bg-[#1E2634] border-[#FBBF24] text-[#FBBF24] animate-pulse'
+                    : isDropTarget
+                      ? 'bg-[#232C3D] border-[#FBBF24] shadow-[0_0_0_2px_rgba(251,191,36,0.45)] text-[#F4EFE6]'
+                      : isSelected
+                        ? 'bg-[#232C3D] border-[#14B8A6] shadow-[0_0_0_2px_rgba(20,184,166,0.35)] text-[#F4EFE6]'
+                        : token.isFirstDiscovery
+                          ? 'bg-[#181F2C] hover:bg-[#1E2634] border-[#FBBF24]/80 shadow-[0_0_16px_rgba(251,191,36,0.22)] text-[#F4EFE6]'
+                          : 'bg-[#181F2C] hover:bg-[#1E2634] border-[#F4EFE6]/18 text-[#F4EFE6] shadow-[0_6px_16px_rgba(0,0,0,0.4)]'
+                }`}
+              >
+                <button
+                  type="button"
+                  aria-label={`Select or combine ${token.name}`}
+                  aria-pressed={isSelected}
+                  onPointerDown={(e) => handleTokenPointerDown(e, token)}
+                  onPointerMove={handleTokenPointerMove}
+                  onPointerUp={(e) => handleTokenPointerUp(e, token)}
+                  onPointerCancel={handleTokenPointerCancel}
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    duplicateBoardToken(token);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    removeBoardToken(token.instanceId);
+                  }}
+                  className="inline-flex items-center gap-2 min-h-[44px] pl-3.5 pr-2 py-2 text-left cursor-grab active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-[#14B8A6] rounded-l-lg"
+                >
+                  <span className="text-lg leading-none" aria-hidden="true">
+                    {token.emoji}
+                  </span>
+                  <span className="text-sm font-semibold whitespace-nowrap">{token.name}</span>
+                </button>
+                {!token.isSynthesizing && (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${token.name} from table`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeBoardToken(token.instanceId);
+                    }}
+                    className="mr-1.5 text-[#94A3B8] hover:text-[#FCA5A5] p-1.5 rounded cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+
+          {/* Discovery Outcome Banner */}
+          {feedback && !errorBanner && (
+            <div className="absolute bottom-3 left-3 right-3 sm:left-4 sm:right-auto sm:max-w-md pointer-events-auto flex items-start justify-between gap-3 px-4 py-3 rounded-lg bg-[#181F2C]/95 border border-[#F4EFE6]/15 shadow-lg">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <span className="text-xl leading-none shrink-0" aria-hidden="true">
+                  {feedback.emoji}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-display font-bold text-sm text-[#F4EFE6]">
+                      {feedback.name}
+                    </span>
+                    {feedback.isFirst ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#FBBF24]">
+                        <Sparkles className="w-3 h-3" />
+                        First Discovery
+                      </span>
+                    ) : feedback.isNew ? (
+                      <span className="text-[11px] font-semibold text-[#14B8A6]">
+                        New Discovery
+                      </span>
+                    ) : feedback.fromLocalCache ? (
+                      <span className="text-[11px] font-medium text-[#94A3B8]">
+                        Cached Recipe
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-xs text-[#CBD5E1] mt-0.5">{feedback.lore}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {!isStarterElement(feedback.name) && (
+                  <button
+                    type="button"
+                    aria-label={`Report or hide ${feedback.name}`}
+                    title="Report/Hide Element"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenReport(feedback.name, feedback.name, feedback.emoji);
+                    }}
+                    className="text-[#94A3B8] hover:text-[#FCA5A5] p-1 rounded cursor-pointer"
+                  >
+                    <Flag className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Dismiss discovery notice"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFeedback(null);
+                  }}
+                  className="text-[#94A3B8] hover:text-[#F4EFE6] p-0.5 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Honest Error Notice */}
+          {errorBanner && (
+            <div
+              role="alert"
+              className="absolute bottom-3 left-3 right-3 sm:left-4 sm:right-auto sm:max-w-lg pointer-events-auto flex items-start justify-between gap-3 px-4 py-3 rounded-lg bg-[#2A171B] border border-[#EF4444]/40 text-[#FECACA] shadow-lg"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertCircle className="w-4 h-4 text-[#F87171] shrink-0 mt-0.5" />
+                <p className="text-xs leading-relaxed">{errorBanner}</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss error"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setErrorBanner(null);
+                }}
+                className="text-[#FCA5A5] hover:text-white p-0.5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* Right / Bottom Discovered Element Dock */}
+        <aside className="shrink-0 w-full lg:w-[360px] h-[42vh] lg:h-full bg-[#141923] border-t lg:border-t-0 lg:border-l border-[#F4EFE6]/10 flex flex-col min-h-0">
+          <div className="p-3.5 border-b border-[#F4EFE6]/10 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <label htmlFor="element-search" className="sr-only">
+                  Search discovered elements
+                </label>
+                <input
+                  id="element-search"
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search discoveries..."
+                  className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#111620] border border-[#F4EFE6]/15 text-sm text-[#F4EFE6] placeholder-[#64748B] focus:outline-none focus:border-[#E07A38]"
+                />
+              </div>
+
+              <button
+                type="button"
+                data-testid="random-mix-btn"
+                onClick={handleRandomMix}
+                title="Combine two uncrafted elements"
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-2 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#14B8A6]/40 text-xs font-semibold text-[#99F6E4] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              >
+                <Shuffle className="w-3.5 h-3.5 text-[#14B8A6]" />
+                <span>Mix 2</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-[#111620]">
+              {(['all', 'firsts', 'recent'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setFilterMode(mode)}
+                  className={`flex-1 py-1.5 px-2.5 rounded-md text-xs font-semibold capitalize transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    filterMode === mode
+                      ? 'bg-[#232C3D] text-[#F4EFE6]'
+                      : 'text-[#94A3B8] hover:text-[#F4EFE6]'
+                  }`}
+                >
+                  {mode === 'all' ? 'All' : mode === 'firsts' ? 'AI Firsts' : 'Recent'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3.5">
+            {filteredElements.length === 0 ? (
+              <div className="py-8 text-center text-xs text-[#94A3B8]">
+                No matching elements found.
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2 content-start">
+                {filteredElements.map((el) => {
+                  const isDockSelected = selectedDockElement?.id === el.id;
+                  const canReport = !isStarterElement(el.id);
+
+                  return (
+                    <div
+                      key={el.id}
+                      className={`inline-flex items-stretch min-h-[44px] rounded-lg border transition-colors ${
+                        isDockSelected
+                          ? 'bg-[#0F4C5C] border-[#14B8A6] text-[#F4EFE6]'
+                          : 'bg-[#181F2C] border-[#F4EFE6]/15 text-[#F4EFE6]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        draggable
+                        data-testid={`dock-element-${el.id}`}
+                        aria-pressed={isDockSelected}
+                        onDragStart={(e) => handleDockDragStart(e, el)}
+                        onClick={() => handleDockElementClick(el)}
+                        className={`inline-flex items-center gap-2 min-h-[44px] pl-3 ${
+                          canReport ? 'pr-2 rounded-l-lg' : 'pr-3 rounded-lg'
+                        } text-sm font-medium transition-colors cursor-pointer ${
+                          isDockSelected ? 'hover:bg-[#135D70]' : 'hover:bg-[#232C3D]'
+                        }`}
+                      >
+                        <span className="text-base leading-none" aria-hidden="true">
+                          {el.emoji}
+                        </span>
+                        <span className="whitespace-nowrap">{el.name}</span>
+                      </button>
+
+                      {canReport && (
+                        <button
+                          type="button"
+                          data-testid={`report-hide-${el.id}`}
+                          aria-label={`Report or hide ${el.name}`}
+                          title="Report/Hide Element"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenReport(el.id, el.name, el.emoji);
+                          }}
+                          className="inline-flex items-center justify-center px-2 min-h-[44px] border-l border-[#F4EFE6]/10 rounded-r-lg text-[#94A3B8] hover:text-[#FCA5A5] hover:bg-[#2A171B] transition-colors cursor-pointer"
+                        >
+                          <Flag className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </aside>
+      </div>
+
+      <AdMobBanner
+        isOnline={isOnline}
+        consent={adConsent}
+        onOpenAdPreferences={() => setPhase('paused')}
+      />
+
+      {compendiumOpen && (
+        <CompendiumModal
+          recipes={workshop.recipes}
+          hiddenElementIds={hiddenElementIds}
+          onReportElement={(name, emoji) => handleOpenReport(name, name, emoji)}
+          onClose={() => setCompendiumOpen(false)}
+        />
+      )}
+
+      {dailyModalOpen && (
+        <DailyChallengeModal
+          progress={dailyProgress}
+          isOnline={isOnline}
+          onResetChallenge={handleResetDailyChallenge}
+          onClose={() => setDailyModalOpen(false)}
+        />
+      )}
+
+      {wordChainOpen && (
+        <WordChainModal
+          isOnline={isOnline}
+          onClose={() => {
+            setWordChainBestStreak(loadBestWordChainStreak());
+            setWordChainOpen(false);
+          }}
+        />
+      )}
+
+      {reportTarget && (
+        <ReportElementModal
+          elementName={reportTarget.name}
+          elementEmoji={reportTarget.emoji}
+          onConfirm={handleConfirmReportHide}
+          onCancel={() => setReportTarget(null)}
+        />
+      )}
+
+      {phase === 'paused' && (
+        <CraftPauseModal
+          packId={activePackId}
+          discoveredCount={visibleElements.length}
+          recipeCount={visibleRecipes.length}
+          firstCount={firstDiscoveryCount}
+          hiddenCount={hiddenElementIds.length}
+          adConsent={adConsent}
+          onChangeAdConsent={handleChangeAdConsent}
+          onResume={() => setPhase('playing')}
+          onClearBoard={handleClearBoard}
+          onRestoreHidden={handleRestoreHidden}
+          onSwitchPack={(nextPackId) => {
+            setTitleSection(nextPackId);
+            handleSwitchPack(nextPackId);
+          }}
+          onOpenWordChain={() => {
+            setTitleSection('word-chain');
+            setPhase('word-chain');
+          }}
+          onResetWorkshop={handleResetWorkshop}
+          onReturnTitle={() => {
+            setTitleSection(activePackId);
+            setPhase('title');
+          }}
+        />
+      )}
+
+      <AdMobOverlayModal />
+    </main>
+  );
+};

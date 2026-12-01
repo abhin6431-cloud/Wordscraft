@@ -1,0 +1,8 @@
+{
+  "name": "Aero Vault",
+  "description": "High-craft 2D mobile-grade arcade glider game featuring a zero-allocation, tamper-validated player scoring system and inspectable Unity C# architecture.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

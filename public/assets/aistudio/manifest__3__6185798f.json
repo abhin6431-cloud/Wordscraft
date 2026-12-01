@@ -1,0 +1,27 @@
+{
+  "background_color": "#ffffff",
+  "description": "High-craft 2D arcade glider game built with a zero-allocation, tamper-validated player scoring system and Google Play-grade Unity C# script reference.",
+  "dir": "ltr",
+  "display": "standalone",
+  "name": "words craft",
+  "orientation": "any",
+  "scope": "/",
+  "short_name": "words",
+  "start_url": "/",
+  "theme_color": "#ffffff",
+  "icons": [
+    {
+      "src": "https://word-craft.ai.studio/favicon.ico",
+      "type": "image/x-icon",
+      "sizes": "1024x1024",
+      "isSquare": true,
+      "isPng": false,
+      "isWebp": false,
+      "isJpg": false,
+      "width": 1024,
+      "is512x512": false,
+      "is256x256": false,
+      "is192x192": false
+    }
+  ]
+}

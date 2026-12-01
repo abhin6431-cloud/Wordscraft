@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  HarmBlockThreshold,
+  HarmCategory,
+  ThinkingLevel,
+  type Schema,
+} from '@google/genai';
+import {
+  buildGeminiCraftConfig,
+  buildGeminiWordChainConfig,
+  GEMINI_CRAFT_TEMPERATURE,
+  WORD_CHAIN_TEMPERATURE,
+} from './geminiCraftConfig';
+
+test('buildGeminiCraftConfig uses BLOCK_ONLY_HIGH for Harassment and Dangerous Content while keeping strict Hate/Explicit thresholds', () => {
+  const config = buildGeminiCraftConfig('gemini-2.5-flash');
+  const byCategory = new Map(
+    (config.safetySettings ?? []).map((entry) => [entry.category, entry.threshold])
+  );
+
+  assert.equal(
+    byCategory.get(HarmCategory.HARM_CATEGORY_HATE_SPEECH),
+    HarmBlockThreshold.BLOCK_LOW_AND_ABOVE
+  );
+  assert.equal(
+    byCategory.get(HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT),
+    HarmBlockThreshold.BLOCK_LOW_AND_ABOVE
+  );
+  assert.equal(
+    byCategory.get(HarmCategory.HARM_CATEGORY_HARASSMENT),
+    HarmBlockThreshold.BLOCK_ONLY_HIGH
+  );
+  assert.equal(
+    byCategory.get(HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT),
+    HarmBlockThreshold.BLOCK_ONLY_HIGH
+  );
+});
+
+test('buildGeminiCraftConfig includes temperature 0.65 for standard models and LOW thinking for gemini-4-hydrogen without deprecated sampling params', () => {
+  const controller = new AbortController();
+
+  const standardConfig = buildGeminiCraftConfig('gemini-2.5-flash', controller.signal);
+  const schema = standardConfig.responseSchema as Schema;
+  assert.equal(standardConfig.temperature, GEMINI_CRAFT_TEMPERATURE);
+  assert.equal(standardConfig.abortSignal, controller.signal);
+  assert.equal(standardConfig.responseMimeType, 'application/json');
+  assert.deepEqual(schema.required, ['name', 'emoji']);
+  assert.equal(
+    schema.properties?.name?.description,
+    '1 to 2 words in Title Case representing the combined concept. Never return Dust.'
+  );
+  assert.equal(
+    schema.properties?.emoji?.description,
+    'A single Unicode emoji matching the concept.'
+  );
+
+  const hydrogenConfig = buildGeminiCraftConfig('gemini-4-hydrogen', controller.signal);
+  assert.equal(hydrogenConfig.temperature, undefined);
+  assert.equal(hydrogenConfig.thinkingConfig?.thinkingLevel, ThinkingLevel.LOW);
+  assert.equal(hydrogenConfig.abortSignal, controller.signal);
+});
+
+test('buildGeminiWordChainConfig defines Word Chain JSON schema fields and model-aware options', () => {
+  const config = buildGeminiWordChainConfig('gemini-2.5-flash');
+  const schema = config.responseSchema as Schema;
+  assert.equal(config.responseMimeType, 'application/json');
+  assert.equal(config.temperature, WORD_CHAIN_TEMPERATURE);
+  assert.equal(config.temperature, 0.7);
+  assert.deepEqual(schema.required, ['isValidPlayerWord']);
+  assert.ok(schema.properties?.isValidPlayerWord);
+  assert.ok(schema.properties?.rejectReason);
+  assert.ok(schema.properties?.aiWord);
+  assert.ok(schema.properties?.emoji);
+  assert.ok(schema.properties?.reply);
+
+  const hydrogenConfig = buildGeminiWordChainConfig('gemini-4-hydrogen');
+  assert.equal(hydrogenConfig.temperature, undefined);
+  assert.equal(hydrogenConfig.thinkingConfig?.thinkingLevel, ThinkingLevel.LOW);
+});
