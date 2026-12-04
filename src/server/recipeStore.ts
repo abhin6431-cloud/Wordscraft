@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export interface StoredRecipeRecord {
@@ -73,7 +74,10 @@ export function createRecipeStore(options?: {
 }): RecipeStore {
   const env = options?.env ?? process.env;
   const fetchImpl = options?.fetchImpl ?? fetch;
-  const dataDir = options?.dataDir ?? path.join(process.cwd(), 'data');
+  const isServerless = Boolean(env.VERCEL || env.AWS_LAMBDA_FUNCTION_NAME);
+  const dataDir =
+    options?.dataDir ??
+    (isServerless ? path.join(os.tmpdir(), 'ai-craft-cache') : path.join(process.cwd(), 'data'));
   const cacheFile = path.join(dataDir, 'recipe-cache.json');
   const tempFile = path.join(dataDir, 'recipe-cache.tmp.json');
 
