@@ -19,6 +19,7 @@ interface CraftPauseModalProps {
   onOpenWordChain?: () => void;
   onResetWorkshop: () => void;
   onReturnTitle: () => void;
+  onOpenPrivacyPolicy?: () => void;
 }
 
 const PACK_ORDER: StarterPackId[] = ['culinary', 'startup', 'classic'];
@@ -38,6 +39,7 @@ export const CraftPauseModal: FC<CraftPauseModalProps> = ({
   onOpenWordChain,
   onResetWorkshop,
   onReturnTitle,
+  onOpenPrivacyPolicy,
 }) => {
   return (
     <div
@@ -121,9 +123,21 @@ export const CraftPauseModal: FC<CraftPauseModalProps> = ({
 
         {/* Google AdMob Privacy Preferences */}
         <div className="mb-5">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#CBD5E1] mb-2">
-            <ShieldCheck className="w-3.5 h-3.5 text-[#14B8A6]" />
-            <span>AdMob Privacy Preferences</span>
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#CBD5E1]">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#14B8A6]" />
+              <span>AdMob Privacy Preferences</span>
+            </div>
+            {onOpenPrivacyPolicy && (
+              <button
+                type="button"
+                data-testid="pause-privacy-policy-btn"
+                onClick={onOpenPrivacyPolicy}
+                className="text-xs font-medium text-[#14B8A6] hover:text-[#2DD4BF] underline underline-offset-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Privacy Policy
+              </button>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#111620] border border-[#F4EFE6]/10">
             <button

@@ -19,6 +19,7 @@ interface CraftTitleOverlayProps {
   onSelectWordChain: () => void;
   onStart: () => void;
   onToggleMute: () => void;
+  onOpenPrivacyPolicy?: () => void;
 }
 
 const PACK_ORDER: StarterPackId[] = ['culinary', 'startup', 'classic'];
@@ -39,6 +40,7 @@ export const CraftTitleOverlay: FC<CraftTitleOverlayProps> = ({
   onSelectWordChain,
   onStart,
   onToggleMute,
+  onOpenPrivacyPolicy,
 }) => {
   const activePack = STARTER_PACKS[packId] ?? STARTER_PACKS[DEFAULT_STARTER_PACK_ID];
   const isWordChain = selectedSection === 'word-chain';
@@ -276,24 +278,44 @@ export const CraftTitleOverlay: FC<CraftTitleOverlayProps> = ({
         </div>
       </div>
 
-      {/* Single Flat Control Hint Line */}
-      <div className="relative z-10 text-xs sm:text-sm text-[#94A3B8] tracking-wide">
-        {isWordChain ? (
-          <>
-            <span>Link Words by Final Letter</span>
-            <span className="mx-2 opacity-50" aria-hidden="true">·</span>
-            <span>No Repeated Words</span>
-            <span className="mx-2 opacity-50" aria-hidden="true">·</span>
-            <span>Esc Title Screen</span>
-          </>
+      {/* Single Flat Control Hint Line & Quiet Legal Link */}
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs sm:text-sm text-[#94A3B8] tracking-wide">
+        <div>
+          {isWordChain ? (
+            <>
+              <span>Link Words by Final Letter</span>
+              <span className="mx-2 opacity-50" aria-hidden="true">·</span>
+              <span>No Repeated Words</span>
+              <span className="mx-2 opacity-50" aria-hidden="true">·</span>
+              <span>Esc Title Screen</span>
+            </>
+          ) : (
+            <>
+              <span>Drag or Tap Two Elements to Combine</span>
+              <span className="mx-2 opacity-50" aria-hidden="true">·</span>
+              <span>Double-Click Token to Duplicate</span>
+              <span className="mx-2 opacity-50" aria-hidden="true">·</span>
+              <span>Esc Pause</span>
+            </>
+          )}
+        </div>
+
+        {onOpenPrivacyPolicy ? (
+          <button
+            type="button"
+            data-testid="title-privacy-policy-btn"
+            onClick={onOpenPrivacyPolicy}
+            className="text-xs text-[#94A3B8] hover:text-[#F4EFE6] underline underline-offset-4 decoration-[#94A3B8]/40 hover:decoration-[#F4EFE6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Privacy Policy
+          </button>
         ) : (
-          <>
-            <span>Drag or Tap Two Elements to Combine</span>
-            <span className="mx-2 opacity-50" aria-hidden="true">·</span>
-            <span>Double-Click Token to Duplicate</span>
-            <span className="mx-2 opacity-50" aria-hidden="true">·</span>
-            <span>Esc Pause</span>
-          </>
+          <a
+            href="/privacy.html"
+            className="text-xs text-[#94A3B8] hover:text-[#F4EFE6] underline underline-offset-4 decoration-[#94A3B8]/40 hover:decoration-[#F4EFE6] transition-colors whitespace-nowrap shrink-0"
+          >
+            Privacy Policy
+          </a>
         )}
       </div>
     </div>

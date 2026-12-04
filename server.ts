@@ -51,6 +51,12 @@ async function startServer(): Promise<void> {
   app.post('/api/word-chain', handleAsyncRoute((req) => processWordChainPayload(req.body)));
   app.post('/api/report', handleAsyncRoute((req) => processReportPayload(req.body)));
 
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  app.get('/privacy', (_req, res) => {
+    const targetDir = process.env.NODE_ENV === 'production' ? 'dist' : 'public';
+    res.sendFile(path.join(__dirname, targetDir, 'privacy.html'));
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -59,7 +65,6 @@ async function startServer(): Promise<void> {
     });
     app.use(vite.middlewares);
   } else {
-    const __dirname = path.dirname(fileURLToPath(import.meta.url));
     const distDir = path.join(__dirname, 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {

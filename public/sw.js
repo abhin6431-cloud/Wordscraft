@@ -1,8 +1,9 @@
-const CACHE_NAME = 'words-craft-pwa-v1';
+const CACHE_NAME = 'words-craft-pwa-v2';
 
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
+  '/privacy.html',
   '/manifest.json',
   '/favicon.ico',
   '/launchericon-48x48.png',

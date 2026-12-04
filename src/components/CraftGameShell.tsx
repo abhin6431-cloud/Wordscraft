@@ -65,6 +65,7 @@ import { CompendiumModal } from './CompendiumModal';
 import { CraftPauseModal } from './CraftPauseModal';
 import { CraftTitleOverlay, type TitleSectionId } from './CraftTitleOverlay';
 import { DailyChallengeModal } from './DailyChallengeModal';
+import { PrivacyPolicyView } from './PrivacyPolicyView';
 import { ReportElementModal } from './ReportElementModal';
 import { WordChainModal } from './WordChainModal';
 
@@ -125,6 +126,7 @@ export const CraftGameShell: FC = () => {
   const [compendiumOpen, setCompendiumOpen] = useState(false);
   const [dailyModalOpen, setDailyModalOpen] = useState(false);
   const [wordChainOpen, setWordChainOpen] = useState(false);
+  const [privacyPolicyOpen, setPrivacyPolicyOpen] = useState(false);
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const [feedback, setFeedback] = useState<DiscoveryFeedback | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -1118,7 +1120,16 @@ export const CraftGameShell: FC = () => {
           onSelectWordChain={() => setTitleSection('word-chain')}
           onStart={() => setPhase(titleSection === 'word-chain' ? 'word-chain' : 'playing')}
           onToggleMute={handleToggleMute}
+          onOpenPrivacyPolicy={() => setPrivacyPolicyOpen(true)}
         />
+        {privacyPolicyOpen && (
+          <PrivacyPolicyView
+            mode="modal"
+            adConsent={adConsent}
+            onChangeAdConsent={handleChangeAdConsent}
+            onClose={() => setPrivacyPolicyOpen(false)}
+          />
+        )}
         <AdMobOverlayModal />
       </>
     );
@@ -1670,6 +1681,16 @@ export const CraftGameShell: FC = () => {
             setTitleSection(activePackId);
             setPhase('title');
           }}
+          onOpenPrivacyPolicy={() => setPrivacyPolicyOpen(true)}
+        />
+      )}
+
+      {privacyPolicyOpen && (
+        <PrivacyPolicyView
+          mode="modal"
+          adConsent={adConsent}
+          onChangeAdConsent={handleChangeAdConsent}
+          onClose={() => setPrivacyPolicyOpen(false)}
         />
       )}
 
