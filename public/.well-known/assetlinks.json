@@ -1,0 +1,11 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.vercel.wordscraft.twa",
+      "sha256_cert_fingerprints":
+        ["D0:78:B3:EF:FE:B5:12:23:F6:00:6E:5D:23:56:EE:C2:9A:E0:7C:4E:55:20:40:E2:CA:22:9D:9D:4C:CB:6C:18"]
+    }
+  }
+]
