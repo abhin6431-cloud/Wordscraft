@@ -257,7 +257,8 @@ export function isPoisonedLocalRecipe(
   if (recipe.source === 'fallback') return true;
   const resultLower =
     typeof recipe.resultName === 'string' ? recipe.resultName.trim().toLowerCase() : '';
-  return resultLower === 'dust' && recipe.pairKey !== 'earth+wind';
+  const isLegitDustPair = recipe.pairKey === 'earth+wind' || recipe.pairKey === 'dirt+wind';
+  return resultLower === 'dust' && !isLegitDustPair;
 }
 
 export function findCachedRecipe(
@@ -352,9 +353,10 @@ export function registerCraftDiscovery(
   const hasRecipe = recipes.some(
     (r) => r.pairKey === pairKey && !isPoisonedLocalRecipe(r)
   );
+  const isLegitDustPair = pairKey === 'earth+wind' || pairKey === 'dirt+wind';
   const isBlockedFallback =
     outcome.source === 'fallback' ||
-    (outcome.name.trim().toLowerCase() === 'dust' && pairKey !== 'earth+wind');
+    (outcome.name.trim().toLowerCase() === 'dust' && !isLegitDustPair);
   const nextRecipes =
     isBlockedFallback || hasRecipe
       ? recipes
@@ -509,7 +511,9 @@ function parseSavedWorkshopRaw(
     ? parsed.recipes.filter((r) => !isPoisonedLocalRecipe(r))
     : [];
   const hasLegitEarthWindDust = cleanRecipes.some(
-    (r) => r.pairKey === 'earth+wind' && r.resultName.trim().toLowerCase() === 'dust'
+    (r) =>
+      (r.pairKey === 'earth+wind' || r.pairKey === 'dirt+wind') &&
+      r.resultName.trim().toLowerCase() === 'dust'
   );
   const cleanElements = hasLegitEarthWindDust
     ? parsed.elements

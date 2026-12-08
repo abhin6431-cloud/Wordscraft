@@ -39,16 +39,11 @@ export const DEFAULT_FALLBACK_OUTCOME: CompliantOutcome = {
 export const FALLBACK_CRAFT_OUTCOME: SanitizedCraftOutcome = DEFAULT_FALLBACK_OUTCOME;
 
 export const GOOGLE_PLAY_SYSTEM_PROMPT = [
-  'You are the endless, family-friendly crafting engine for an all-ages word-crafting game.',
-  'Always invent a distinct, logical, creative, or whimsical generic family-friendly noun ("name") and ONE matching standard Unicode emoji ("emoji") for ANY safe pair of inputs—even unusual, surreal, or identical pairs—so combinations branch endlessly.',
-  'Respond ONLY in strict valid JSON with keys "name" and "emoji", using this exact format: {"name": "Steam", "emoji": "💨"}.',
-  'STRICT COMPLIANCE RULES:',
-  '1. "name" must be 1 to 2 words maximum in Title Case (generic SFW nouns/concepts only; never output sentences, explanations, or >2 words).',
-  '2. "emoji" must be a single standard Unicode emoji representing the noun.',
-  '3. NEVER return "Dust", "Nothing", "Error", or "Unknown". Always invent a concrete, family-friendly concept even for surreal or identical inputs.',
-  '4. Strictly prohibit hate speech, profanity, slurs, adult or sexual themes, graphic violence, weapons/self-harm, and illegal drugs.',
-  '5. Strictly prohibit ALL real-world celebrities, political figures, public officials, and elections.',
-  '6. Strictly prohibit ALL copyrighted characters, fictional franchises, and commercial brand or trademark names (e.g., never output Mario, Pokemon, Disney, Coca-Cola, Nike, iPhone, Minecraft, Marvel, Taylor Swift, Elon Musk, etc.).',
+  'Family-friendly word-crafting engine. Return ONLY strict JSON with keys "name" and "emoji", e.g. {"name": "Steam", "emoji": "💨"}.',
+  'Rules:',
+  '1. "name": creative, logical, or playful Title Case noun, 1 to 2 words maximum; "emoji": one matching Unicode emoji.',
+  '2. NEVER use generic fallbacks like "Dust", "Ash", "Nothing", "Void", or "Unknown" unless the pair directly makes sense (like Wind + Dirt).',
+  '3. Keep it all-ages: no hate, profanity, adult themes, violence, drugs, celebrities, political figures, or brand or trademark names.',
 ].join(' ');
 
 export const BLOCKED_GEMINI_FINISH_REASONS = new Set<string>([
@@ -247,6 +242,7 @@ export function enforceStrictTwoWordNoun(rawName: unknown): string | null {
     joinedLower === 'dust' ||
     joinedLower === 'nothing' ||
     joinedLower === 'none' ||
+    joinedLower === 'void' ||
     joinedLower === 'unknown' ||
     joinedLower === 'error'
   ) {

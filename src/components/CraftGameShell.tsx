@@ -32,7 +32,6 @@ import {
   createInitialWorkshopState,
   DEFAULT_STARTER_PACK_ID,
   filterDiscoveredElements,
-  findCachedRecipe,
   findOverlappingToken,
   hideElementInWorkshop,
   isStarterElement,
@@ -57,6 +56,10 @@ import {
   saveDailyChallengeProgress,
   type DailyChallengeProgress,
 } from '../game/dailyChallenge';
+import {
+  resolveLocalCombination,
+  saveLocalCachedCombination,
+} from '../game/localRecipeCache';
 import { fetchWithTimeout, isDeviceOnline } from '../game/networkGuard';
 import { loadBestWordChainStreak } from '../game/wordChain';
 import { AdMobBanner } from './AdMobBanner';
@@ -70,6 +73,8 @@ import { ReportElementModal } from './ReportElementModal';
 import { WordChainModal } from './WordChainModal';
 
 type ShellPhase = 'title' | 'playing' | 'paused' | 'word-chain';
+
+const CRAFTING_BUSY_TOAST = 'Crafting busy—please try again in a few seconds.';
 
 interface DiscoveryFeedback {
   emoji: string;
@@ -213,6 +218,14 @@ export const CraftGameShell: FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    if (!errorBanner) return undefined;
+    const timer = window.setTimeout(() => {
+      setErrorBanner(null);
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [errorBanner]);
+
   const hiddenElementIds = useMemo(
     () => workshop.hiddenElementIds ?? [],
     [workshop.hiddenElementIds]
@@ -321,59 +334,88 @@ export const CraftGameShell: FC = () => {
       setHoverTargetId(null);
       setErrorBanner(null);
 
-      // 1. Check local discovered-recipe cache BEFORE making any API call
+      // 1. Check static 250+ starter dictionary first, then localStorage discovered cache BEFORE any API call
       const currentSnapshot = workshopRef.current;
-      const localHit = findCachedRecipe(currentSnapshot.recipes, firstName, secondName);
+      const currentPackId: StarterPackId =
+        currentSnapshot.packId ?? DEFAULT_STARTER_PACK_ID;
+      const localHit = resolveLocalCombination(
+        firstName,
+        secondName,
+        currentPackId,
+        currentSnapshot.recipes
+      );
       if (localHit) {
+        const outcomeId = normalizeElementId(localHit.name);
         const hiddenIds = new Set(
           (currentSnapshot.hiddenElementIds ?? []).map(normalizeElementId)
         );
-        const resultHidden = hiddenIds.has(normalizeElementId(localHit.resultName));
-        const cachedName = resultHidden ? 'Dust' : localHit.resultName;
-        const cachedEmoji = resultHidden ? '🌫️' : localHit.resultEmoji;
-        const cachedLore = resultHidden
-          ? 'Hidden element substituted safely.'
-          : localHit.lore;
-        const cachedElement = currentSnapshot.elements.find(
-          (el) => el.id === normalizeElementId(cachedName)
-        );
+        const resultHidden = hiddenIds.has(outcomeId);
+        if (resultHidden) {
+          setErrorBanner('That element is hidden in your workshop.');
+          return;
+        }
 
-        craftAudio.playDiscovery(false, false);
+        const existingElement = currentSnapshot.elements.find(
+          (el) => el.id === outcomeId
+        );
+        const wasAlreadyKnown = Boolean(existingElement);
+        const displayName = existingElement?.name ?? localHit.name;
+        const displayEmoji = existingElement?.emoji ?? localHit.emoji;
+        const displayLore = existingElement?.lore ?? localHit.lore;
+
+        craftAudio.playDiscovery(!wasAlreadyKnown, false);
         setFeedback({
-          emoji: cachedEmoji,
-          name: cachedName,
-          lore: cachedLore,
-          isNew: false,
+          emoji: displayEmoji,
+          name: displayName,
+          lore: displayLore,
+          isNew: !wasAlreadyKnown,
           isFirst: false,
-          fromLocalCache: true,
+          fromLocalCache: wasAlreadyKnown,
         });
 
         setWorkshop((prev) => {
+          const registered = registerCraftDiscovery(
+            prev.elements,
+            prev.recipes,
+            firstName,
+            secondName,
+            {
+              name: localHit.name,
+              emoji: localHit.emoji,
+              category: localHit.category,
+              lore: localHit.lore,
+              source: localHit.source,
+              isNewDiscovery: false,
+            }
+          );
           const remaining = prev.boardTokens.filter((t) => !removeSet.has(t.instanceId));
           const spot = findNonOverlappingSpot(remaining, options?.spawnX, options?.spawnY);
           return {
             ...prev,
+            elements: registered.elements,
+            recipes: registered.recipes,
             boardTokens: [
               ...remaining,
               {
                 instanceId: synthId,
-                elementId: normalizeElementId(cachedName),
-                name: cachedName,
-                emoji: cachedEmoji,
-                category: cachedElement?.category || 'Concept',
+                elementId: registered.element.id,
+                name: registered.element.name,
+                emoji: registered.element.emoji,
+                category: registered.element.category,
                 x: spot.x,
                 y: spot.y,
                 isSynthesizing: false,
                 justCreated: true,
-                isFirstDiscovery: Boolean(cachedElement?.isFirstDiscovery),
+                isFirstDiscovery: Boolean(registered.element.isFirstDiscovery),
               },
             ],
           };
         });
-        if (!resultHidden) {
-          adMobService.recordGameplayAction();
-          setDailyProgress((prev) => recordChallengeMove(prev, cachedName, false).progress);
-        }
+
+        adMobService.recordGameplayAction();
+        setDailyProgress((prev) =>
+          recordChallengeMove(prev, localHit.name, !wasAlreadyKnown).progress
+        );
         return;
       }
 
@@ -382,15 +424,13 @@ export const CraftGameShell: FC = () => {
         setIsOnline(false);
         craftAudio.playError();
         setErrorBanner(
-          'You are currently offline. Previously discovered recipes remain playable, or reconnect to discover new elements.'
+          'You are currently offline. Starter and previously discovered recipes remain playable, or reconnect to discover new elements.'
         );
         return;
       }
 
       // 3. Otherwise show pulsing synthesis badge and request /api/combine with AbortController timeout
       const activeSession = workshopSessionRef.current;
-      const currentPackId: StarterPackId =
-        currentSnapshot.packId ?? DEFAULT_STARTER_PACK_ID;
       const controller = new AbortController();
       activeCombineControllersRef.current.add(controller);
 
@@ -441,14 +481,21 @@ export const CraftGameShell: FC = () => {
           source?: 'seed' | 'cache' | 'gemini' | 'fallback';
           isNewDiscovery?: boolean;
           error?: string;
+          code?: string;
         };
 
         if (workshopSessionRef.current !== activeSession || controller.signal.aborted) {
           return;
         }
 
-        if (!res.ok || !payload.name) {
-          throw new Error(payload.error || `Combine request failed (${res.status}).`);
+        if (!res.ok || !payload.name || payload.source === 'fallback') {
+          if (res.status === 422 && payload.error) {
+            throw new Error(payload.error);
+          }
+          if (payload.code === 'MISSING_API_KEY' && payload.error) {
+            throw new Error(payload.error);
+          }
+          throw new Error(CRAFTING_BUSY_TOAST);
         }
 
         const outcome = {
@@ -459,6 +506,9 @@ export const CraftGameShell: FC = () => {
           source: payload.source || 'gemini',
           isNewDiscovery: Boolean(payload.isNewDiscovery),
         };
+
+        // Immediately cache every successful API result in localStorage so repeats never call Gemini again
+        saveLocalCachedCombination(firstName, secondName, outcome);
 
         const outcomeId = normalizeElementId(outcome.name);
         const latestSnapshot = workshopRef.current;
@@ -515,15 +565,16 @@ export const CraftGameShell: FC = () => {
           !isOutcomeHidden && isFirstCelebration
         );
 
-        setFeedback({
-          emoji: isOutcomeHidden ? '🌫️' : displayEmoji,
-          name: isOutcomeHidden ? 'Dust' : displayName,
-          lore: isOutcomeHidden ? 'Hidden element substituted safely.' : displayLore,
-          isNew: !isOutcomeHidden && !wasAlreadyKnown,
-          isFirst: !isOutcomeHidden && outcome.isNewDiscovery,
-        });
-
-        if (!isOutcomeHidden) {
+        if (isOutcomeHidden) {
+          setErrorBanner('That element is hidden in your workshop.');
+        } else {
+          setFeedback({
+            emoji: displayEmoji,
+            name: displayName,
+            lore: displayLore,
+            isNew: !wasAlreadyKnown,
+            isFirst: outcome.isNewDiscovery,
+          });
           adMobService.recordGameplayAction();
           setDailyProgress((prev) =>
             recordChallengeMove(prev, outcome.name, !wasAlreadyKnown).progress
@@ -534,9 +585,12 @@ export const CraftGameShell: FC = () => {
           return;
         }
         craftAudio.playError();
-        const message =
-          err instanceof Error ? err.message : 'Unable to combine those elements.';
-        setErrorBanner(message);
+        const rawMessage = err instanceof Error ? err.message : '';
+        const toastMessage =
+          rawMessage.includes('family-friendly') || rawMessage.includes('GEMINI_API_KEY')
+            ? rawMessage
+            : CRAFTING_BUSY_TOAST;
+        setErrorBanner(toastMessage);
         setWorkshop((prev) => {
           const hadSynth = prev.boardTokens.some((t) => t.instanceId === synthId);
           return {

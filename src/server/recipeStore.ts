@@ -21,7 +21,8 @@ export function isPoisonedRecipeEntry(pairKey: string, value: unknown): boolean 
   }
   const normalizedName = typeof rec.name === 'string' ? rec.name.trim().toLowerCase() : '';
   const normalizedWord = typeof rec.word === 'string' ? rec.word.trim().toLowerCase() : '';
-  if ((normalizedName === 'dust' || normalizedWord === 'dust') && pairKey !== 'earth+wind') {
+  const isLegitDustPair = pairKey === 'earth+wind' || pairKey === 'dirt+wind';
+  if ((normalizedName === 'dust' || normalizedWord === 'dust') && !isLegitDustPair) {
     return true;
   }
   return false;

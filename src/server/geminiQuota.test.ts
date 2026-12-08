@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   isModelNotFoundError,
   isQuotaOrRateLimitError,
+  isTransientUnavailableError,
   ModelQuotaTracker,
   parseRetryDelayMs,
 } from './geminiQuota';
@@ -20,6 +21,21 @@ test('isModelNotFoundError detects 404 and NOT_FOUND payloads', () => {
   const err404 = new Error('{"error":{"code":404,"status":"NOT_FOUND"}}');
   assert.equal(isModelNotFoundError(err404), true);
   assert.equal(isQuotaOrRateLimitError(err404), false);
+  assert.equal(isTransientUnavailableError(err404), false);
+});
+
+test('isTransientUnavailableError detects 503 UNAVAILABLE high-demand spikes and structured status codes', () => {
+  const err503 = new Error(
+    '{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}'
+  );
+  assert.equal(isTransientUnavailableError(err503), true);
+  assert.equal(isQuotaOrRateLimitError(err503), false);
+  assert.equal(isModelNotFoundError(err503), false);
+
+  assert.equal(isTransientUnavailableError({ status: 503, message: 'Service Unavailable' }), true);
+  assert.equal(isQuotaOrRateLimitError({ status: 429, message: 'Too many requests' }), true);
+  assert.equal(isModelNotFoundError({ status: 404, message: 'Missing model' }), true);
+  assert.equal(isTransientUnavailableError(new Error('Invalid argument')), false);
 });
 
 test('parseRetryDelayMs extracts retryDelay or retry-in strings with sane bounds', () => {

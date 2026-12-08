@@ -23,6 +23,8 @@ test('system prompt enforces strict {name, emoji} JSON and bans celebrities, pol
   assert.match(GOOGLE_PLAY_SYSTEM_PROMPT, /political figures/i);
   assert.match(GOOGLE_PLAY_SYSTEM_PROMPT, /brand or trademark/i);
   assert.match(GOOGLE_PLAY_SYSTEM_PROMPT, /1 to 2 words maximum/i);
+  assert.match(GOOGLE_PLAY_SYSTEM_PROMPT, /"Dust", "Ash", "Nothing", "Void", or "Unknown"/);
+  assert.match(GOOGLE_PLAY_SYSTEM_PROMPT, /Wind \+ Dirt/i);
 });
 
 test('enforceStrictTwoWordNoun allows 1-2 words and rejects sentences, brands, celebrities, or obfuscation', () => {
@@ -205,7 +207,7 @@ test('whole-word blocklist never false-positives on Glass/Grass/Titan/Trumpet/Me
     assert.equal(enforceStrictTwoWordNoun(safeWord), safeWord);
   }
 
-  for (const emptyPlaceholder of ['Dust', 'Nothing', 'None', 'Unknown', 'Error']) {
+  for (const emptyPlaceholder of ['Dust', 'Nothing', 'None', 'Void', 'Unknown', 'Error']) {
     assert.equal(enforceStrictTwoWordNoun(emptyPlaceholder), null);
     assert.equal(sanitizeCraftOutcome({ name: emptyPlaceholder, emoji: '🌫️' }).usedFallback, true);
   }

@@ -6,7 +6,12 @@ import proxyCombineHandler from '../../api/proxy/combine';
 import wordChainHandler from '../../api/word-chain';
 import reportHandler from '../../api/report';
 import healthHandler from '../../api/health';
-import type { VercelLikeRequest, VercelLikeResponse } from './craftApiService';
+import {
+  CRAFTING_BUSY_MESSAGE,
+  GEMINI_CRAFT_MODEL,
+  type VercelLikeRequest,
+  type VercelLikeResponse,
+} from './craftApiService';
 
 interface MockResponseResult {
   statusCode: number;
@@ -66,8 +71,11 @@ test('GET /api/health returns 200 with service metadata and no secret leakage', 
   assert.equal(result.statusCode, 200);
   assert.equal(result.body.ok, true);
   assert.equal(typeof result.body.hasApiKey, 'boolean');
+  assert.equal(result.body.model, 'gemini-3.5-flash-lite');
+  assert.equal(GEMINI_CRAFT_MODEL, 'gemini-3.5-flash-lite');
+  assert.equal(CRAFTING_BUSY_MESSAGE, 'Crafting busy—please try again in a few seconds.');
   assert.equal(typeof result.body.seedRecipes, 'number');
-  assert.ok((result.body.seedRecipes as number) > 100);
+  assert.ok((result.body.seedRecipes as number) >= 250);
   assert.equal('apiKey' in result.body, false);
 });
 
@@ -172,7 +180,7 @@ test('POST /api/combine rejects oversized payloads with 413', async () => {
   assert.equal(result.statusCode, 413);
 });
 
-test('POST /api/combine filters blocked terms before calling Gemini', async () => {
+test('POST /api/combine rejects blocked terms with 422 and never creates Dust', async () => {
   const { res, getResult } = createMockRes();
   await combineHandler(
     {
@@ -183,9 +191,10 @@ test('POST /api/combine filters blocked terms before calling Gemini', async () =
   );
   const result = getResult();
 
-  assert.equal(result.statusCode, 200);
-  assert.equal(result.body.name, 'Dust');
-  assert.equal(result.body.source, 'fallback');
+  assert.equal(result.statusCode, 422);
+  assert.equal(result.body.code, 'CONTENT_BLOCKED');
+  assert.equal('name' in result.body, false);
+  assert.notEqual(result.body.name, 'Dust');
 });
 
 test('POST /api/combine returns 503 with GEMINI_API_KEY guidance when key is unset for unseeded pair', async () => {

@@ -8,7 +8,21 @@ export function extractErrorMessage(error: unknown): string {
   }
 }
 
+function extractErrorStatus(error: unknown): number | null {
+  if (error && typeof error === 'object') {
+    const rec = error as { status?: unknown; code?: unknown };
+    if (typeof rec.status === 'number' && Number.isFinite(rec.status)) {
+      return rec.status;
+    }
+    if (typeof rec.code === 'number' && Number.isFinite(rec.code)) {
+      return rec.code;
+    }
+  }
+  return null;
+}
+
 export function isQuotaOrRateLimitError(error: unknown): boolean {
+  if (extractErrorStatus(error) === 429) return true;
   const msg = extractErrorMessage(error);
   if (!msg) return false;
   return (
@@ -20,9 +34,27 @@ export function isQuotaOrRateLimitError(error: unknown): boolean {
 }
 
 export function isModelNotFoundError(error: unknown): boolean {
+  if (extractErrorStatus(error) === 404) return true;
   const msg = extractErrorMessage(error);
   if (!msg) return false;
   return /\b404\b/.test(msg) || /NOT_FOUND/i.test(msg);
+}
+
+export function isTransientUnavailableError(error: unknown): boolean {
+  const status = extractErrorStatus(error);
+  if (status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  const msg = extractErrorMessage(error);
+  if (!msg) return false;
+  return (
+    /\b50[0234]\b/.test(msg) ||
+    /\bUNAVAILABLE\b/i.test(msg) ||
+    /high demand/i.test(msg) ||
+    /overloaded/i.test(msg) ||
+    /temporarily unavailable/i.test(msg) ||
+    /ECONNRESET|ETIMEDOUT|fetch failed/i.test(msg)
+  );
 }
 
 /**
