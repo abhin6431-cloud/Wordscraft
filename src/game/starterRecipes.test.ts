@@ -151,3 +151,42 @@ test('localRecipeCache refuses to save or return poisoned Dust, Void, Unknown, o
   assert.equal(lookupLocalCachedCombination('Comet', 'Quartz', storage), null);
   assert.equal(lookupLocalCachedCombination('Galaxy', 'Soup', storage), null);
 });
+
+test('localRecipeCache stores word meanings and falls back gracefully for legacy entries without meaning', () => {
+  const storage = createMemoryStorage();
+
+  // Static dictionary entry includes concise meaning
+  const steam = resolveLocalCombination('Water', 'Fire', 'classic', [], storage);
+  assert.ok(steam?.meaning && steam.meaning.length > 0);
+
+  // Newly cached Gemini result preserves meaning
+  saveLocalCachedCombination(
+    'Lantern',
+    'Star',
+    {
+      name: 'Beacon',
+      emoji: '🏮',
+      meaning: 'A guiding light visible across great distances.',
+      source: 'gemini',
+    },
+    storage
+  );
+  const beacon = lookupLocalCachedCombination('Star', 'Lantern', storage);
+  assert.equal(beacon?.meaning, 'A guiding light visible across great distances.');
+
+  // Legacy cached entry without meaning or with generic auto-lore falls back cleanly
+  storage.setItem(
+    COMBINATION_CACHE_STORAGE_KEY,
+    JSON.stringify({
+      'comet+telescope': {
+        name: 'Stargazer',
+        emoji: '🔭',
+        category: 'Concept',
+        lore: 'Forged from Telescope and Comet.',
+      },
+    })
+  );
+  const legacy = lookupLocalCachedCombination('Telescope', 'Comet', storage);
+  assert.equal(legacy?.name, 'Stargazer');
+  assert.equal(legacy?.meaning, 'Crafted from Telescope + Comet.');
+});

@@ -45,7 +45,7 @@ test('buildGeminiCraftConfig includes temperature 0.65 for standard models and L
   assert.equal(standardConfig.temperature, GEMINI_CRAFT_TEMPERATURE);
   assert.equal(standardConfig.abortSignal, controller.signal);
   assert.equal(standardConfig.responseMimeType, 'application/json');
-  assert.deepEqual(schema.required, ['name', 'emoji']);
+  assert.deepEqual(schema.required, ['name', 'emoji', 'meaning']);
   assert.equal(
     schema.properties?.name?.description,
     '1 to 2 words in Title Case representing the combined concept. Never return Dust.'
@@ -54,6 +54,7 @@ test('buildGeminiCraftConfig includes temperature 0.65 for standard models and L
     schema.properties?.emoji?.description,
     'A single Unicode emoji matching the concept.'
   );
+  assert.ok(schema.properties?.meaning?.description?.includes('15 words'));
 
   const hydrogenConfig = buildGeminiCraftConfig('gemini-4-hydrogen', controller.signal);
   assert.equal(hydrogenConfig.temperature, undefined);

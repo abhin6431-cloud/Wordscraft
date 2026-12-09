@@ -14,6 +14,8 @@ import {
   Calendar,
   Eraser,
   Flag,
+  Layers,
+  Lightbulb,
   Link2,
   Pause,
   Search,
@@ -24,6 +26,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { getLevelById, type GameLevel } from '../data/levels';
 import { adMobService, type AdConsentMode } from '../game/adMobService';
 import { craftAudio } from '../game/craftAudio';
 import {
@@ -57,6 +60,14 @@ import {
   type DailyChallengeProgress,
 } from '../game/dailyChallenge';
 import {
+  doesWordMatchLevelTarget,
+  isLevelUnlocked,
+  loadAllLevelProgress,
+  recordLevelCompletion,
+  saveAllLevelProgress,
+  type AllModesLevelProgress,
+} from '../game/levelProgress';
+import {
   resolveLocalCombination,
   saveLocalCachedCombination,
 } from '../game/localRecipeCache';
@@ -68,6 +79,8 @@ import { CompendiumModal } from './CompendiumModal';
 import { CraftPauseModal } from './CraftPauseModal';
 import { CraftTitleOverlay, type TitleSectionId } from './CraftTitleOverlay';
 import { DailyChallengeModal } from './DailyChallengeModal';
+import { LevelCompleteModal } from './LevelCompleteModal';
+import { LevelsModal } from './LevelsModal';
 import { PrivacyPolicyView } from './PrivacyPolicyView';
 import { ReportElementModal } from './ReportElementModal';
 import { WordChainModal } from './WordChainModal';
@@ -79,10 +92,17 @@ const CRAFTING_BUSY_TOAST = 'Crafting busy—please try again in a few seconds.'
 interface DiscoveryFeedback {
   emoji: string;
   name: string;
-  lore: string;
+  meaning: string;
   isNew: boolean;
   isFirst: boolean;
   fromLocalCache?: boolean;
+}
+
+interface LevelCompletionSummary {
+  level: GameLevel;
+  moves: number;
+  starsEarned: 1 | 2 | 3;
+  isModeMastered: boolean;
 }
 
 interface ReportTarget {
@@ -121,6 +141,31 @@ export const CraftGameShell: FC = () => {
     loadDailyChallengeProgress(workshop.packId ?? DEFAULT_STARTER_PACK_ID)
   );
   const prevSolvedAtRef = useRef<number | null>(dailyProgress.solvedAt);
+
+  const [levelProgress, setLevelProgress] = useState<AllModesLevelProgress>(() =>
+    loadAllLevelProgress()
+  );
+  const levelProgressRef = useRef<AllModesLevelProgress>(levelProgress);
+  levelProgressRef.current = levelProgress;
+
+  const [levelsModalOpen, setLevelsModalOpen] = useState(false);
+  const [activeLevelId, setActiveLevelId] = useState<number | null>(null);
+  const [levelMoves, setLevelMoves] = useState(0);
+  const levelMovesRef = useRef(0);
+  const [levelHintVisible, setLevelHintVisible] = useState(false);
+  const [levelCompletionSummary, setLevelCompletionSummary] =
+    useState<LevelCompletionSummary | null>(null);
+  const levelCompletionSummaryRef = useRef<LevelCompletionSummary | null>(null);
+  levelCompletionSummaryRef.current = levelCompletionSummary;
+
+  const activeLevel = useMemo(
+    () => (activeLevelId !== null ? getLevelById(activePackId, activeLevelId) : null),
+    [activeLevelId, activePackId]
+  );
+  const activeLevelRef = useRef<GameLevel | null>(activeLevel);
+  activeLevelRef.current = activeLevel;
+
+  const currentModeLevelProgress = levelProgress[activePackId];
 
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [selectedDockElement, setSelectedDockElement] = useState<CraftElement | null>(null);
@@ -187,6 +232,10 @@ export const CraftGameShell: FC = () => {
   }, [dailyProgress]);
 
   useEffect(() => {
+    saveAllLevelProgress(levelProgress);
+  }, [levelProgress]);
+
+  useEffect(() => {
     const todayKey = getTodayDateKey();
     if (dailyProgress.packId !== activePackId || dailyProgress.dateKey !== todayKey) {
       const reloaded = loadDailyChallengeProgress(activePackId, todayKey);
@@ -199,7 +248,7 @@ export const CraftGameShell: FC = () => {
     const wasUnsolved = prevSolvedAtRef.current === null;
     const isNowSolved = dailyProgress.solvedAt !== null;
     prevSolvedAtRef.current = dailyProgress.solvedAt;
-    if (wasUnsolved && isNowSolved) {
+    if (wasUnsolved && isNowSolved && activeLevelRef.current === null) {
       const timer = window.setTimeout(() => setDailyModalOpen(true), 280);
       return () => window.clearTimeout(timer);
     }
@@ -313,6 +362,59 @@ export const CraftGameShell: FC = () => {
     []
   );
 
+  const recordActiveLevelCraft = useCallback(
+    (craftedName: string, packId: StarterPackId) => {
+      const currentLevel = activeLevelRef.current;
+      if (!currentLevel || levelCompletionSummaryRef.current !== null) return;
+
+      const nextMoves = levelMovesRef.current + 1;
+      levelMovesRef.current = nextMoves;
+      setLevelMoves(nextMoves);
+
+      if (doesWordMatchLevelTarget(craftedName, currentLevel.targetName)) {
+        const modeProgress = levelProgressRef.current[packId];
+        const completion = recordLevelCompletion(modeProgress, currentLevel, nextMoves);
+        setLevelProgress((prev) => ({
+          ...prev,
+          [packId]: completion.next,
+        }));
+        craftAudio.playDiscovery(true, true);
+        setLevelCompletionSummary({
+          level: currentLevel,
+          moves: nextMoves,
+          starsEarned: completion.starsEarned,
+          isModeMastered: currentLevel.id === 100,
+        });
+      }
+    },
+    []
+  );
+
+  const handleStartLevel = useCallback(
+    (levelId: number) => {
+      const modeProgress = levelProgressRef.current[activePackId];
+      if (!isLevelUnlocked(modeProgress, levelId)) return;
+      levelMovesRef.current = 0;
+      setActiveLevelId(levelId);
+      setLevelMoves(0);
+      setLevelHintVisible(false);
+      setLevelCompletionSummary(null);
+      setLevelsModalOpen(false);
+      setDailyModalOpen(false);
+      setErrorBanner(null);
+    },
+    [activePackId]
+  );
+
+  const handleExitLevel = useCallback(() => {
+    levelMovesRef.current = 0;
+    setActiveLevelId(null);
+    setLevelMoves(0);
+    setLevelHintVisible(false);
+    setLevelCompletionSummary(null);
+    setLevelsModalOpen(false);
+  }, []);
+
   const synthesizePair = useCallback(
     async (
       firstName: string,
@@ -361,13 +463,13 @@ export const CraftGameShell: FC = () => {
         const wasAlreadyKnown = Boolean(existingElement);
         const displayName = existingElement?.name ?? localHit.name;
         const displayEmoji = existingElement?.emoji ?? localHit.emoji;
-        const displayLore = existingElement?.lore ?? localHit.lore;
+        const displayMeaning = localHit.meaning;
 
         craftAudio.playDiscovery(!wasAlreadyKnown, false);
         setFeedback({
           emoji: displayEmoji,
           name: displayName,
-          lore: displayLore,
+          meaning: displayMeaning,
           isNew: !wasAlreadyKnown,
           isFirst: false,
           fromLocalCache: wasAlreadyKnown,
@@ -383,7 +485,7 @@ export const CraftGameShell: FC = () => {
               name: localHit.name,
               emoji: localHit.emoji,
               category: localHit.category,
-              lore: localHit.lore,
+              lore: displayMeaning,
               source: localHit.source,
               isNewDiscovery: false,
             }
@@ -416,6 +518,7 @@ export const CraftGameShell: FC = () => {
         setDailyProgress((prev) =>
           recordChallengeMove(prev, localHit.name, !wasAlreadyKnown).progress
         );
+        recordActiveLevelCraft(displayName, currentPackId);
         return;
       }
 
@@ -476,6 +579,7 @@ export const CraftGameShell: FC = () => {
         const payload = (await res.json().catch(() => ({}))) as {
           name?: string;
           emoji?: string;
+          meaning?: string;
           category?: string;
           lore?: string;
           source?: 'seed' | 'cache' | 'gemini' | 'fallback';
@@ -498,11 +602,16 @@ export const CraftGameShell: FC = () => {
           throw new Error(CRAFTING_BUSY_TOAST);
         }
 
+        const resolvedMeaning =
+          payload.meaning?.trim() ||
+          `Crafted from ${firstName.trim()} + ${secondName.trim()}.`;
+
         const outcome = {
           name: payload.name,
           emoji: payload.emoji || '✨',
+          meaning: resolvedMeaning,
           category: payload.category || 'Concept',
-          lore: payload.lore || `Forged from ${firstName} and ${secondName}.`,
+          lore: payload.lore || resolvedMeaning,
           source: payload.source || 'gemini',
           isNewDiscovery: Boolean(payload.isNewDiscovery),
         };
@@ -519,7 +628,7 @@ export const CraftGameShell: FC = () => {
         const existingElement = latestSnapshot.elements.find((el) => el.id === outcomeId);
         const displayName = existingElement?.name ?? outcome.name.trim();
         const displayEmoji = existingElement?.emoji ?? outcome.emoji;
-        const displayLore = existingElement?.lore ?? outcome.lore;
+        const displayMeaning = resolvedMeaning;
         const isFirstCelebration =
           outcome.isNewDiscovery || Boolean(existingElement?.isFirstDiscovery);
 
@@ -571,7 +680,7 @@ export const CraftGameShell: FC = () => {
           setFeedback({
             emoji: displayEmoji,
             name: displayName,
-            lore: displayLore,
+            meaning: displayMeaning,
             isNew: !wasAlreadyKnown,
             isFirst: outcome.isNewDiscovery,
           });
@@ -579,6 +688,7 @@ export const CraftGameShell: FC = () => {
           setDailyProgress((prev) =>
             recordChallengeMove(prev, outcome.name, !wasAlreadyKnown).progress
           );
+          recordActiveLevelCraft(displayName, currentPackId);
         }
       } catch (err) {
         if (workshopSessionRef.current !== activeSession || controller.signal.aborted) {
@@ -605,7 +715,7 @@ export const CraftGameShell: FC = () => {
         activeCombineControllersRef.current.delete(controller);
       }
     },
-    [createInstanceId, findNonOverlappingSpot]
+    [createInstanceId, findNonOverlappingSpot, recordActiveLevelCraft]
   );
 
   const combineTokens = useCallback(
@@ -822,6 +932,12 @@ export const CraftGameShell: FC = () => {
       setErrorBanner(null);
       setReportTarget(null);
       setDailyModalOpen(false);
+      levelMovesRef.current = 0;
+      setActiveLevelId(null);
+      setLevelMoves(0);
+      setLevelHintVisible(false);
+      setLevelCompletionSummary(null);
+      setLevelsModalOpen(false);
       void adMobService.maybeShowInterstitial('pack_switch');
     },
     [abortInFlightCombines]
@@ -849,6 +965,12 @@ export const CraftGameShell: FC = () => {
     setFeedback(null);
     setErrorBanner(null);
     setReportTarget(null);
+    levelMovesRef.current = 0;
+    setActiveLevelId(null);
+    setLevelMoves(0);
+    setLevelHintVisible(false);
+    setLevelCompletionSummary(null);
+    setLevelsModalOpen(false);
     setPhase('playing');
   }, [abortInFlightCombines, activePackId]);
 
@@ -867,6 +989,22 @@ export const CraftGameShell: FC = () => {
         if (e.code === 'Escape') {
           e.preventDefault();
           setReportTarget(null);
+        }
+        return;
+      }
+
+      if (levelCompletionSummary) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          handleExitLevel();
+        }
+        return;
+      }
+
+      if (levelsModalOpen) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          setLevelsModalOpen(false);
         }
         return;
       }
@@ -936,7 +1074,10 @@ export const CraftGameShell: FC = () => {
   }, [
     compendiumOpen,
     dailyModalOpen,
+    handleExitLevel,
     handleToggleMute,
+    levelCompletionSummary,
+    levelsModalOpen,
     phase,
     reportTarget,
     selectedDockElement,
@@ -1226,149 +1367,245 @@ export const CraftGameShell: FC = () => {
   return (
     <main className="w-screen h-screen overflow-hidden bg-[#111620] text-[#F4EFE6] flex flex-col">
       {/* Compact Game Shell Top Bar */}
-      <header className="shrink-0 flex items-center justify-between gap-1.5 sm:gap-3 px-2.5 sm:px-4 py-2.5 bg-[#141923] border-b border-[#F4EFE6]/10">
-        <div className="flex items-center gap-2 sm:gap-4 shrink-0">
-          <div className="hidden sm:flex items-center gap-2 shrink-0">
-            <span className="font-display font-bold text-lg tracking-tight text-[#F4EFE6]">
-              AI Craft
-            </span>
+      <header className="shrink-0 bg-[#141923] border-b border-[#F4EFE6]/10">
+        <div className="flex items-center justify-between gap-1 sm:gap-3 px-2 sm:px-4 py-2 sm:py-2.5">
+          <div className="flex items-center gap-1.5 sm:gap-4 shrink-0">
+            <div className="hidden sm:flex items-center gap-2 shrink-0">
+              <span className="font-display font-bold text-lg tracking-tight text-[#F4EFE6]">
+                AI Craft
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm text-[#CBD5E1] whitespace-nowrap">
+              <span aria-label={`Discovered elements: ${visibleElements.length}`}>
+                <span className="hidden sm:inline">Discovered </span>
+                <span className="sm:hidden" aria-hidden="true">✨</span>
+                <strong data-testid="discovered-count" className="font-mono-tabular text-[#FBBF24]">
+                  {visibleElements.length}
+                </strong>
+              </span>
+              <span aria-hidden="true" className="hidden sm:inline opacity-40">·</span>
+              <span className="hidden sm:inline">
+                AI Firsts{' '}
+                <strong className="font-mono-tabular text-[#14B8A6]">
+                  {firstDiscoveryCount}
+                </strong>
+              </span>
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm text-[#CBD5E1] whitespace-nowrap">
-            <span aria-label={`Discovered elements: ${visibleElements.length}`}>
-              <span className="hidden sm:inline">Discovered </span>
-              <span className="sm:hidden" aria-hidden="true">✨</span>
-              <strong data-testid="discovered-count" className="font-mono-tabular text-[#FBBF24]">
-                {visibleElements.length}
-              </strong>
-            </span>
-            <span aria-hidden="true" className="hidden sm:inline opacity-40">·</span>
-            <span className="hidden sm:inline">
-              AI Firsts{' '}
-              <strong className="font-mono-tabular text-[#14B8A6]">
-                {firstDiscoveryCount}
-              </strong>
-            </span>
-          </div>
-        </div>
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            {!isOnline && (
+              <span
+                data-testid="offline-badge"
+                className="inline-flex items-center gap-1 px-1.5 sm:px-2.5 py-1.5 rounded-lg bg-[#2A171B] border border-[#EF4444]/40 text-xs font-semibold text-[#FECACA] whitespace-nowrap shrink-0"
+              >
+                <WifiOff className="w-3.5 h-3.5 text-[#F87171]" />
+                <span className="hidden sm:inline">Offline · Cache Only</span>
+              </span>
+            )}
 
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-          {!isOnline && (
-            <span
-              data-testid="offline-badge"
-              className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-[#2A171B] border border-[#EF4444]/40 text-xs font-semibold text-[#FECACA] whitespace-nowrap shrink-0"
+            <button
+              type="button"
+              data-testid="levels-btn"
+              onClick={() => setLevelsModalOpen(true)}
+              aria-label={
+                activeLevel
+                  ? `Levels: Playing Level ${activeLevel.id} (${activeLevel.targetName})`
+                  : `Open Levels (Level ${currentModeLevelProgress.highestUnlockedLevel} unlocked)`
+              }
+              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeLevel
+                  ? 'bg-[#232C3D] hover:bg-[#2C374C] border-[#FBBF24]/60 text-[#F4EFE6]'
+                  : 'bg-[#181F2C] hover:bg-[#232C3D] border-[#FBBF24]/40 text-[#F4EFE6]'
+              }`}
             >
-              <WifiOff className="w-3.5 h-3.5 text-[#F87171]" />
-              <span className="hidden sm:inline">Offline · Cache Only</span>
-              <span className="sm:hidden">Offline</span>
-            </span>
-          )}
+              <Layers className="w-3.5 h-3.5 text-[#FBBF24]" />
+              <span>{activeLevel ? `Lvl ${activeLevel.id}` : 'Levels'}</span>
+            </button>
 
-          <button
-            type="button"
-            data-testid="daily-challenge-btn"
-            onClick={() => setDailyModalOpen(true)}
-            aria-label={`Daily challenge: Craft ${dailyProgress.targetName}, ${dailyProgress.moves} moves`}
-            className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              dailyProgress.solvedAt !== null
-                ? 'bg-[#12332D] hover:bg-[#164139] border-[#14B8A6]/50 text-[#99F6E4]'
-                : 'bg-[#181F2C] hover:bg-[#232C3D] border-[#E07A38]/45 text-[#F4EFE6]'
-            }`}
-          >
-            <Calendar className="w-3.5 h-3.5 text-[#E07A38] hidden sm:inline" />
-            <span aria-hidden="true">{dailyProgress.targetEmoji}</span>
-            <span className="max-w-[58px] sm:max-w-none truncate">{dailyProgress.targetName}</span>
-            <span className="font-mono-tabular text-[#FBBF24]">
-              {dailyProgress.solvedAt !== null ? '✓' : `·${dailyProgress.moves}`}
-            </span>
-          </button>
+            <button
+              type="button"
+              data-testid="daily-challenge-btn"
+              onClick={() => setDailyModalOpen(true)}
+              aria-label={`Daily challenge: Craft ${dailyProgress.targetName}, ${dailyProgress.moves} moves`}
+              className={`inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 sm:py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                dailyProgress.solvedAt !== null
+                  ? 'bg-[#12332D] hover:bg-[#164139] border-[#14B8A6]/50 text-[#99F6E4]'
+                  : 'bg-[#181F2C] hover:bg-[#232C3D] border-[#E07A38]/45 text-[#F4EFE6]'
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5 text-[#E07A38] hidden sm:inline" />
+              <span aria-hidden="true">{dailyProgress.targetEmoji}</span>
+              <span className="hidden sm:inline">{dailyProgress.targetName}</span>
+              <span className="font-mono-tabular text-[#FBBF24]">
+                {dailyProgress.solvedAt !== null ? '✓' : `·${dailyProgress.moves}`}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            data-testid="word-chain-btn"
-            onClick={() => setWordChainOpen(true)}
-            aria-label="Open Word Chain mode"
-            className="inline-flex items-center justify-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#14B8A6]/40 text-xs font-semibold text-[#F4EFE6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Link2 className="w-3.5 h-3.5 text-[#14B8A6]" />
-            <span className="hidden sm:inline">Word Chain</span>
-          </button>
+            <button
+              type="button"
+              data-testid="word-chain-btn"
+              onClick={() => setWordChainOpen(true)}
+              aria-label="Open Word Chain mode"
+              className="inline-flex items-center justify-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#14B8A6]/40 text-xs font-semibold text-[#F4EFE6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Link2 className="w-3.5 h-3.5 text-[#14B8A6]" />
+              <span className="hidden md:inline">Word Chain</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setCompendiumOpen(true)}
-            aria-label={`Recipes (${visibleRecipes.length})`}
-            className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-xs font-semibold text-[#F4EFE6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <BookOpen className="w-3.5 h-3.5 text-[#FBBF24]" />
-            <span className="hidden sm:inline">Recipes</span>
-            <span className="font-mono-tabular">({visibleRecipes.length})</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setCompendiumOpen(true)}
+              aria-label={`Recipes (${visibleRecipes.length})`}
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-xs font-semibold text-[#F4EFE6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-[#FBBF24]" />
+              <span className="hidden md:inline">Recipes</span>
+              <span className="font-mono-tabular">({visibleRecipes.length})</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={handleClearBoard}
-            aria-label="Clear workbench"
-            title="Clear Table"
-            className="inline-flex items-center justify-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-xs font-semibold text-[#E7DFD3] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Eraser className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Clear</span>
-          </button>
+            <button
+              type="button"
+              onClick={handleClearBoard}
+              aria-label="Clear workbench"
+              title="Clear Table"
+              className="inline-flex items-center justify-center gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-xs font-semibold text-[#E7DFD3] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Eraser className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Clear</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={handleToggleMute}
-            aria-label={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
-            className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-[#F4EFE6] transition-colors cursor-pointer"
-          >
-            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-          </button>
+            <button
+              type="button"
+              onClick={handleToggleMute}
+              aria-label={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
+              className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-[#F4EFE6] transition-colors cursor-pointer"
+            >
+              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setPhase('paused')}
-            aria-label="Pause workshop (P or Escape)"
-            className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-[#F4EFE6] transition-colors cursor-pointer"
-          >
-            <Pause className="w-4 h-4" />
-          </button>
+            <button
+              type="button"
+              onClick={() => setPhase('paused')}
+              aria-label="Pause workshop (P or Escape)"
+              className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-[#F4EFE6] transition-colors cursor-pointer"
+            >
+              <Pause className="w-4 h-4" />
+            </button>
+          </div>
         </div>
+
+        {/* Active Level Objective HUD Strip */}
+        {activeLevel && (
+          <div
+            data-testid="active-level-bar"
+            className="border-t border-[#F4EFE6]/10 bg-[#181F2C]/90 px-2.5 sm:px-4 py-1.5 flex flex-col gap-1.5"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="px-1.5 py-0.5 rounded bg-[#FBBF24]/15 border border-[#FBBF24]/40 font-mono-tabular font-bold text-[11px] text-[#FBBF24] shrink-0">
+                  Lvl {activeLevel.id}
+                </span>
+                <span className="font-semibold text-[#F4EFE6] truncate">
+                  <span className="text-[#94A3B8] font-normal hidden sm:inline">Craft </span>
+                  <span aria-hidden="true">{activeLevel.targetEmoji}</span>{' '}
+                  <span data-testid="active-level-target">{activeLevel.targetName}</span>
+                </span>
+                <span
+                  data-testid="active-level-moves"
+                  className="text-[#CBD5E1] font-mono-tabular whitespace-nowrap shrink-0"
+                >
+                  Moves <strong className="text-[#14B8A6]">{levelMoves}</strong>
+                  <span className="hidden sm:inline text-[#64748B]">/{activeLevel.parMoves}</span>
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-testid="level-hint-btn"
+                  aria-expanded={levelHintVisible}
+                  onClick={() => setLevelHintVisible((prev) => !prev)}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer ${
+                    levelHintVisible
+                      ? 'bg-[#12332D] border-[#14B8A6]/50 text-[#99F6E4]'
+                      : 'bg-[#111620] hover:bg-[#232C3D] border-[#F4EFE6]/15 text-[#E7DFD3]'
+                  }`}
+                >
+                  <Lightbulb className="w-3 h-3 text-[#FBBF24]" />
+                  <span>Hint</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="exit-level-btn"
+                  onClick={handleExitLevel}
+                  aria-label="Exit level and return to Free Play"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#111620] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-[11px] font-semibold text-[#CBD5E1] hover:text-[#F4EFE6] transition-colors cursor-pointer"
+                >
+                  <span>Free Play</span>
+                </button>
+              </div>
+            </div>
+
+            {levelHintVisible && (
+              <div
+                data-testid="level-hint-box"
+                className="flex items-center justify-between gap-2 rounded-md bg-[#111620] border border-[#14B8A6]/30 px-2.5 py-1.5 text-xs text-[#E7DFD3]"
+              >
+                <p className="min-w-0 leading-snug">
+                  <strong className="text-[#14B8A6] mr-1">Hint:</strong>
+                  {activeLevel.hint}
+                </p>
+                <button
+                  type="button"
+                  aria-label="Hide hint"
+                  onClick={() => setLevelHintVisible(false)}
+                  className="text-[#94A3B8] hover:text-[#F4EFE6] p-0.5 cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </header>
 
       {/* Main 2-Zone Workspace: Workbench (left/top) + Element Dock (right/bottom) */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
-        {/* Alchemy Workbench */}
-        <section
-          ref={boardRef}
-          data-testid="alchemy-workbench"
-          onDragOver={(e) => {
-            if (!e) return;
-            e.preventDefault();
-            if (e.dataTransfer) {
-              e.dataTransfer.dropEffect = 'copy';
-            }
-          }}
-          onDrop={handleWorkbenchDrop}
-          onClick={(e) => {
-            if (selectedDockElement) {
-              const boardEl = boardRef.current;
-              const rect = boardEl ? boardEl.getBoundingClientRect() : null;
-              const clickX = rect && Number.isFinite(e.clientX) ? e.clientX - rect.left : undefined;
-              const clickY = rect && Number.isFinite(e.clientY) ? e.clientY - rect.top : undefined;
-              spawnElementOnBoard(selectedDockElement, clickX, clickY);
-              setSelectedDockElement(null);
-            } else {
-              setSelectedTokenId(null);
-            }
-          }}
-          className="relative flex-1 min-h-[280px] overflow-hidden bg-[#111620]"
-          style={{
-            backgroundImage:
-              'radial-gradient(rgba(244, 239, 230, 0.1) 1px, transparent 1px)',
-            backgroundSize: '26px 26px',
-          }}
-        >
+        {/* Alchemy Workbench Column + Bottom Word Meaning Bar */}
+        <section className="flex-1 min-h-[220px] flex flex-col overflow-hidden bg-[#111620]">
+          <div
+            ref={boardRef}
+            data-testid="alchemy-workbench"
+            onDragOver={(e) => {
+              if (!e) return;
+              e.preventDefault();
+              if (e.dataTransfer) {
+                e.dataTransfer.dropEffect = 'copy';
+              }
+            }}
+            onDrop={handleWorkbenchDrop}
+            onClick={(e) => {
+              if (selectedDockElement) {
+                const boardEl = boardRef.current;
+                const rect = boardEl ? boardEl.getBoundingClientRect() : null;
+                const clickX = rect && Number.isFinite(e.clientX) ? e.clientX - rect.left : undefined;
+                const clickY = rect && Number.isFinite(e.clientY) ? e.clientY - rect.top : undefined;
+                spawnElementOnBoard(selectedDockElement, clickX, clickY);
+                setSelectedDockElement(null);
+              } else {
+                setSelectedTokenId(null);
+              }
+            }}
+            className="relative flex-1 min-h-0 overflow-hidden bg-[#111620]"
+            style={{
+              backgroundImage:
+                'radial-gradient(rgba(244, 239, 230, 0.1) 1px, transparent 1px)',
+              backgroundSize: '26px 26px',
+            }}
+          >
           {/* Quiet Instruction Guide when empty */}
           {workshop.boardTokens.length === 0 && !selectedDockElement && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none p-6">
@@ -1470,36 +1707,59 @@ export const CraftGameShell: FC = () => {
             );
           })}
 
-          {/* Discovery Outcome Banner */}
-          {feedback && !errorBanner && (
-            <div className="absolute bottom-3 left-3 right-3 sm:left-4 sm:right-auto sm:max-w-md pointer-events-auto flex items-start justify-between gap-3 px-4 py-3 rounded-lg bg-[#181F2C]/95 border border-[#F4EFE6]/15 shadow-lg">
-              <div className="flex items-start gap-2.5 min-w-0">
-                <span className="text-xl leading-none shrink-0" aria-hidden="true">
+            {/* Honest Error Notice */}
+            {errorBanner && (
+              <div
+                role="alert"
+                className="absolute bottom-3 left-3 right-3 sm:left-4 sm:right-auto sm:max-w-lg pointer-events-auto flex items-start justify-between gap-3 px-4 py-3 rounded-lg bg-[#2A171B] border border-[#EF4444]/40 text-[#FECACA] shadow-lg"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-[#F87171] shrink-0 mt-0.5" />
+                  <p className="text-xs leading-relaxed">{errorBanner}</p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Dismiss error"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setErrorBanner(null);
+                  }}
+                  className="text-[#FCA5A5] hover:text-white p-0.5 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Compact Bottom Word Meaning Bar (max 2 lines, sits directly above Discoveries dock on mobile) */}
+          {feedback && (
+            <div
+              data-testid="word-meaning-bar"
+              className="shrink-0 border-t border-[#F4EFE6]/12 bg-[#161D29] px-3 sm:px-4 py-2 flex items-center justify-between gap-2.5"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="text-lg leading-none shrink-0" aria-hidden="true">
                   {feedback.emoji}
                 </span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-display font-bold text-sm text-[#F4EFE6]">
-                      {feedback.name}
+                <p className="text-xs leading-snug text-[#CBD5E1] line-clamp-2 min-w-0">
+                  <strong className="font-display font-bold text-[#F4EFE6] mr-1.5">
+                    {feedback.name}
+                  </strong>
+                  {feedback.isFirst ? (
+                    <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#FBBF24] mr-1.5 align-baseline">
+                      <Sparkles className="w-3 h-3 inline" />
+                      First
                     </span>
-                    {feedback.isFirst ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#FBBF24]">
-                        <Sparkles className="w-3 h-3" />
-                        First Discovery
-                      </span>
-                    ) : feedback.isNew ? (
-                      <span className="text-[11px] font-semibold text-[#14B8A6]">
-                        New Discovery
-                      </span>
-                    ) : feedback.fromLocalCache ? (
-                      <span className="text-[11px] font-medium text-[#94A3B8]">
-                        Cached Recipe
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="text-xs text-[#CBD5E1] mt-0.5">{feedback.lore}</p>
-                </div>
+                  ) : feedback.isNew ? (
+                    <span className="text-[11px] font-semibold text-[#14B8A6] mr-1.5">
+                      New
+                    </span>
+                  ) : null}
+                  <span data-testid="word-meaning-text">{feedback.meaning}</span>
+                </p>
               </div>
+
               <div className="flex items-center gap-1 shrink-0">
                 {!isStarterElement(feedback.name) && (
                   <button
@@ -1517,40 +1777,17 @@ export const CraftGameShell: FC = () => {
                 )}
                 <button
                   type="button"
-                  aria-label="Dismiss discovery notice"
+                  data-testid="dismiss-meaning-btn"
+                  aria-label="Close word meaning"
                   onClick={(e) => {
                     e.stopPropagation();
                     setFeedback(null);
                   }}
-                  className="text-[#94A3B8] hover:text-[#F4EFE6] p-0.5 cursor-pointer"
+                  className="text-[#94A3B8] hover:text-[#F4EFE6] p-1 rounded cursor-pointer"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-            </div>
-          )}
-
-          {/* Honest Error Notice */}
-          {errorBanner && (
-            <div
-              role="alert"
-              className="absolute bottom-3 left-3 right-3 sm:left-4 sm:right-auto sm:max-w-lg pointer-events-auto flex items-start justify-between gap-3 px-4 py-3 rounded-lg bg-[#2A171B] border border-[#EF4444]/40 text-[#FECACA] shadow-lg"
-            >
-              <div className="flex items-start gap-2.5 min-w-0">
-                <AlertCircle className="w-4 h-4 text-[#F87171] shrink-0 mt-0.5" />
-                <p className="text-xs leading-relaxed">{errorBanner}</p>
-              </div>
-              <button
-                type="button"
-                aria-label="Dismiss error"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setErrorBanner(null);
-                }}
-                className="text-[#FCA5A5] hover:text-white p-0.5 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
             </div>
           )}
         </section>
@@ -1679,6 +1916,34 @@ export const CraftGameShell: FC = () => {
           hiddenElementIds={hiddenElementIds}
           onReportElement={(name, emoji) => handleOpenReport(name, name, emoji)}
           onClose={() => setCompendiumOpen(false)}
+        />
+      )}
+
+      {levelsModalOpen && (
+        <LevelsModal
+          packId={activePackId}
+          progress={currentModeLevelProgress}
+          activeLevelId={activeLevelId}
+          onSelectLevel={handleStartLevel}
+          onExitToFreePlay={handleExitLevel}
+          onClose={() => setLevelsModalOpen(false)}
+        />
+      )}
+
+      {levelCompletionSummary && (
+        <LevelCompleteModal
+          packId={activePackId}
+          level={levelCompletionSummary.level}
+          moves={levelCompletionSummary.moves}
+          starsEarned={levelCompletionSummary.starsEarned}
+          isModeMastered={levelCompletionSummary.isModeMastered}
+          onNextLevel={() => handleStartLevel(levelCompletionSummary.level.id + 1)}
+          onReplayLevel={() => handleStartLevel(levelCompletionSummary.level.id)}
+          onOpenAllLevels={() => {
+            setLevelCompletionSummary(null);
+            setLevelsModalOpen(true);
+          }}
+          onExitToFreePlay={handleExitLevel}
         />
       )}
 

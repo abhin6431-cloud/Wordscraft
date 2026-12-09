@@ -12,6 +12,7 @@ export interface StrictSchemaCheck {
   missingKeys: string[];
   nameType: string;
   emojiType: string;
+  meaningType: string;
 }
 
 export type DustTriggerReason =
@@ -33,8 +34,8 @@ export interface GeminiDiagnosticReport {
   extractionStrategy: CraftExtractionStrategy | 'none';
   rawJsonKeys: string[];
   keyValueTypes: Record<string, string>;
-  parsed: { name?: unknown; word?: unknown; emoji?: unknown } | null;
-  extracted: { name: string; emoji: string } | null;
+  parsed: { name?: unknown; word?: unknown; emoji?: unknown; meaning?: unknown } | null;
+  extracted: { name: string; emoji: string; meaning?: string } | null;
   schemaCheck: StrictSchemaCheck;
   sanitized: CompliantOutcome;
   wouldTriggerDustFallback: boolean;
@@ -62,12 +63,14 @@ export function validateStrictNameEmojiSchema(parsed: unknown): StrictSchemaChec
       missingKeys: ['name', 'emoji'],
       nameType: 'missing',
       emojiType: 'missing',
+      meaningType: 'missing',
     };
   }
 
   const record = parsed as Record<string, unknown>;
   const nameVal = record.name;
   const emojiVal = record.emoji;
+  const meaningVal = record.meaning;
   const missingKeys: string[] = [];
 
   if (typeof nameVal !== 'string' || nameVal.trim().length === 0) {
@@ -77,11 +80,22 @@ export function validateStrictNameEmojiSchema(parsed: unknown): StrictSchemaChec
     missingKeys.push('emoji');
   }
 
+  // Accept meaning as a string, and gracefully allow missing meaning rather than rejecting the craft
+  const meaningType =
+    meaningVal === undefined
+      ? 'undefined'
+      : meaningVal === null
+        ? 'null'
+        : Array.isArray(meaningVal)
+          ? 'array'
+          : typeof meaningVal;
+
   return {
     valid: missingKeys.length === 0,
     missingKeys,
     nameType: nameVal === undefined ? 'undefined' : typeof nameVal,
     emojiType: emojiVal === undefined ? 'undefined' : typeof emojiVal,
+    meaningType,
   };
 }
 
@@ -117,7 +131,8 @@ function describeJsonKeyTypes(parsed: Record<string, unknown> | null): {
 
 export function diagnoseGeminiPayload(
   model: string,
-  response: DiagnosticResponseLike | null | undefined
+  response: DiagnosticResponseLike | null | undefined,
+  pairContext?: { first?: string; second?: string }
 ): GeminiDiagnosticReport {
   const candidates = Array.isArray(response?.candidates) ? response.candidates : [];
   const candidateCount = candidates.length;
@@ -199,10 +214,16 @@ export function diagnoseGeminiPayload(
   const hadNonJsonWrapper =
     extractedPayload.strategy !== 'strict-json' || detectNonJsonWrapper(rawText, parsed);
   const schemaCheck = validateStrictNameEmojiSchema(parsed);
-  const sanitized = sanitizeCraftOutcome(parsed);
+  const sanitized = sanitizeCraftOutcome(parsed, pairContext);
   const extracted = sanitized.usedFallback
     ? null
-    : { name: sanitized.name, emoji: sanitized.emoji };
+    : {
+        name: sanitized.name,
+        emoji: sanitized.emoji,
+        ...(typeof parsed.meaning === 'string' && parsed.meaning.trim()
+          ? { meaning: sanitized.meaning }
+          : {}),
+      };
 
   return {
     model,
@@ -228,14 +249,15 @@ export function diagnoseGeminiPayload(
 /**
  * Diagnostic server-side utility function that inspects and logs the raw JSON
  * structure returned by Gemini, explicitly handles Markdown/non-JSON wrappers
- * and safety block events, extracts { name, emoji }, and prevents avoidable Dust fallbacks.
+ * and safety block events, extracts { name, emoji, meaning }, and prevents avoidable Dust fallbacks.
  */
 export function inspectAndLogGeminiResponse(
   model: string,
   response: DiagnosticResponseLike | null | undefined,
-  logger: DiagnosticLogger = console
+  logger: DiagnosticLogger = console,
+  pairContext?: { first?: string; second?: string }
 ): GeminiDiagnosticReport {
-  const report = diagnoseGeminiPayload(model, response);
+  const report = diagnoseGeminiPayload(model, response, pairContext);
 
   const summary = {
     model: report.model,
@@ -256,7 +278,7 @@ export function inspectAndLogGeminiResponse(
   if (report.wouldTriggerDustFallback) {
     logger.warn('[Gemini Diagnostic] Response triggered Dust fallback:', summary);
   } else {
-    logger.info('[Gemini Diagnostic] Raw structure & {name, emoji} extraction:', summary);
+    logger.info('[Gemini Diagnostic] Raw structure & {name, emoji, meaning} extraction:', summary);
   }
 
   return report;

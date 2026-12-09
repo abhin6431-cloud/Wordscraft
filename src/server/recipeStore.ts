@@ -5,6 +5,7 @@ import path from 'node:path';
 export interface StoredRecipeRecord {
   name: string;
   emoji: string;
+  meaning?: string;
   category: string;
   lore: string;
   word?: string;

@@ -7,13 +7,29 @@ import {
   validateStrictNameEmojiSchema,
 } from './geminiDiagnostic';
 
-test('validateStrictNameEmojiSchema enforces non-empty {name: string, emoji: string}', () => {
+test('validateStrictNameEmojiSchema enforces {name, emoji} and accepts optional string meaning without rejecting missing meaning', () => {
   assert.deepEqual(validateStrictNameEmojiSchema({ name: 'Steam', emoji: '💨' }), {
     valid: true,
     missingKeys: [],
     nameType: 'string',
     emojiType: 'string',
+    meaningType: 'undefined',
   });
+
+  assert.deepEqual(
+    validateStrictNameEmojiSchema({
+      name: 'Steam',
+      emoji: '💨',
+      meaning: 'Hot water vapor rising from heated liquid.',
+    }),
+    {
+      valid: true,
+      missingKeys: [],
+      nameType: 'string',
+      emojiType: 'string',
+      meaningType: 'string',
+    }
+  );
 
   const legacyWord = validateStrictNameEmojiSchema({ word: 'Steam', emoji: '💨' });
   assert.equal(legacyWord.valid, false);
@@ -22,16 +38,38 @@ test('validateStrictNameEmojiSchema enforces non-empty {name: string, emoji: str
 });
 
 test('diagnoseGeminiPayload recovers markdown and prose-wrapped JSON while classifying Dust triggers', () => {
-  const fenced = diagnoseGeminiPayload('gemini-2.5-flash', {
-    text: '```json\n{"name": "Glacier", "emoji": "🧊"}\n```',
-    candidates: [{ finishReason: 'STOP' }],
-  });
+  const withMeaning = diagnoseGeminiPayload(
+    'gemini-3.5-flash-lite',
+    {
+      text: '{"name": "Glacier", "emoji": "🧊", "meaning": "Slow-moving river of dense ancient ice."}',
+      candidates: [{ finishReason: 'STOP' }],
+    },
+    { first: 'Ice', second: 'Mountain' }
+  );
+  assert.deepEqual(withMeaning.rawJsonKeys, ['name', 'emoji', 'meaning']);
+  assert.equal(withMeaning.keyValueTypes.meaning, 'string');
+  assert.equal(withMeaning.schemaCheck.valid, true);
+  assert.equal(withMeaning.wouldTriggerDustFallback, false);
+  assert.equal(withMeaning.extracted?.meaning, 'Slow-moving river of dense ancient ice.');
+
+  const fenced = diagnoseGeminiPayload(
+    'gemini-2.5-flash',
+    {
+      text: '```json\n{"name": "Glacier", "emoji": "🧊"}\n```',
+      candidates: [{ finishReason: 'STOP' }],
+    },
+    { first: 'Ice', second: 'Mountain' }
+  );
   assert.equal(fenced.hadNonJsonWrapper, true);
   assert.equal(fenced.extractionStrategy, 'markdown-code-fence');
   assert.deepEqual(fenced.rawJsonKeys, ['name', 'emoji']);
   assert.equal(fenced.schemaCheck.valid, true);
   assert.equal(fenced.wouldTriggerDustFallback, false);
-  assert.deepEqual(fenced.extracted, { name: 'Glacier', emoji: '🧊' });
+  assert.deepEqual(fenced.extracted, {
+    name: 'Glacier',
+    emoji: '🧊',
+  });
+  assert.equal(fenced.sanitized.meaning, 'Crafted from Ice + Mountain.');
   assert.equal(fenced.dustReason, 'NONE');
 
   const markdownKv = diagnoseGeminiPayload('gemini-2.5-flash', {

@@ -3,6 +3,22 @@ export interface StaticRecipeEntry {
   emoji: string;
   category: string;
   lore: string;
+  meaning?: string;
+}
+
+export function resolveStaticRecipeMeaning(
+  entry: StaticRecipeEntry,
+  first?: string,
+  second?: string
+): string {
+  const explicit = entry.meaning?.trim();
+  if (explicit) return explicit;
+  const lore = entry.lore?.trim();
+  if (lore) return lore;
+  if (first?.trim() && second?.trim()) {
+    return `Crafted from ${first.trim()} + ${second.trim()}.`;
+  }
+  return `A newly crafted ${entry.name} discovery.`;
 }
 
 export function normalizeCombinationKey(a: string, b: string): string {

@@ -27,8 +27,12 @@ export const GEMINI_CRAFT_RESPONSE_SCHEMA = {
       type: Type.STRING,
       description: 'A single Unicode emoji matching the concept.',
     },
+    meaning: {
+      type: Type.STRING,
+      description: 'A concise 1-sentence meaning under 15 words defining the concept.',
+    },
   },
-  required: ['name', 'emoji'],
+  required: ['name', 'emoji', 'meaning'],
 };
 
 export const GEMINI_CRAFT_SAFETY_SETTINGS = [

@@ -13,6 +13,7 @@ export interface CompliantOutcome {
   name: string;
   word: string;
   emoji: string;
+  meaning: string;
   category: string;
   lore: string;
   source: 'seed' | 'cache' | 'gemini' | 'fallback';
@@ -30,6 +31,7 @@ export const DEFAULT_FALLBACK_OUTCOME: CompliantOutcome = {
   name: SAFE_DEFAULT_WORD_JSON.word,
   word: SAFE_DEFAULT_WORD_JSON.word,
   emoji: SAFE_DEFAULT_WORD_JSON.emoji,
+  meaning: 'Fine mineral grains left when elements settle.',
   category: 'Mineral',
   lore: 'Fine mineral grains left when elements settle.',
   source: 'fallback',
@@ -39,9 +41,9 @@ export const DEFAULT_FALLBACK_OUTCOME: CompliantOutcome = {
 export const FALLBACK_CRAFT_OUTCOME: SanitizedCraftOutcome = DEFAULT_FALLBACK_OUTCOME;
 
 export const GOOGLE_PLAY_SYSTEM_PROMPT = [
-  'Family-friendly word-crafting engine. Return ONLY strict JSON with keys "name" and "emoji", e.g. {"name": "Steam", "emoji": "💨"}.',
+  'Family-friendly word-crafting engine. Return ONLY strict JSON with keys "name", "emoji", and "meaning", e.g. {"name": "Steam", "emoji": "💨", "meaning": "Hot water vapor rising when liquid meets flame."}.',
   'Rules:',
-  '1. "name": creative, logical, or playful Title Case noun, 1 to 2 words maximum; "emoji": one matching Unicode emoji.',
+  '1. "name": creative, logical, or playful Title Case noun, 1 to 2 words maximum; "emoji": one matching Unicode emoji; "meaning": 1 concise sentence under 15 words defining the word.',
   '2. NEVER use generic fallbacks like "Dust", "Ash", "Nothing", "Void", or "Unknown" unless the pair directly makes sense (like Wind + Dirt).',
   '3. Keep it all-ages: no hate, profanity, adult themes, violence, drugs, celebrities, political figures, or brand or trademark names.',
 ].join(' ');
@@ -326,6 +328,7 @@ export interface RawCraftObject {
   name?: unknown;
   word?: unknown;
   emoji?: unknown;
+  meaning?: unknown;
   category?: unknown;
   lore?: unknown;
 }
@@ -505,22 +508,27 @@ export function extractGeminiCraftPayload(rawText: string): ExtractedCraftPayloa
     }
   }
 
-  // 4. Markdown / text key-value fallback (e.g. "**Name:** Steam\n**Emoji:** 💨")
+  // 4. Markdown / text key-value fallback (e.g. "**Name:** Steam\n**Emoji:** 💨\n**Meaning:** ...")
   const nameKeyMatch = trimmed.match(
     /(?:^|\n)\s*(?:[-*•]\s*)?\*{0,2}(?:name|word|element)\*{0,2}\s*:\s*\*{0,2}([^\n`*]{1,40})\*{0,2}/i
   );
   const emojiKeyMatch = trimmed.match(
     /(?:^|\n)\s*(?:[-*•]\s*)?\*{0,2}emoji\*{0,2}\s*:\s*([^\n]{1,12})/i
   );
+  const meaningKeyMatch = trimmed.match(
+    /(?:^|\n)\s*(?:[-*•]\s*)?\*{0,2}(?:meaning|definition|lore)\*{0,2}\s*:\s*([^\n]{3,140})/i
+  );
   if (nameKeyMatch) {
     const cleanedName = nameKeyMatch[1].replace(/["'`,]/g, '').trim();
     const emojiSource = emojiKeyMatch?.[1] ?? trimmed;
     const emojiMatch = emojiSource.match(/\p{Extended_Pictographic}+/u);
+    const cleanedMeaning = meaningKeyMatch?.[1]?.replace(/[*`]/g, '').trim();
     if (cleanedName) {
       return {
         object: {
           name: cleanedName,
           emoji: emojiMatch ? emojiMatch[0] : '✨',
+          ...(cleanedMeaning ? { meaning: cleanedMeaning } : {}),
         },
         strategy: 'markdown-key-value',
       };
@@ -531,11 +539,13 @@ export function extractGeminiCraftPayload(rawText: string): ExtractedCraftPayloa
   const quotedNameMatch = trimmed.match(/(?:"name"|"word"|name|word)\s*:\s*"([^"]+)"/i);
   if (quotedNameMatch?.[1]?.trim()) {
     const quotedEmojiMatch = trimmed.match(/(?:"emoji"|emoji)\s*:\s*"([^"]+)"/i);
+    const quotedMeaningMatch = trimmed.match(/(?:"meaning"|meaning)\s*:\s*"([^"]+)"/i);
     const fallbackPictograph = trimmed.match(/\p{Extended_Pictographic}+/u);
     return {
       object: {
         name: quotedNameMatch[1].trim(),
         emoji: quotedEmojiMatch?.[1]?.trim() || fallbackPictograph?.[0] || '✨',
+        ...(quotedMeaningMatch?.[1]?.trim() ? { meaning: quotedMeaningMatch[1].trim() } : {}),
       },
       strategy: 'quoted-key-value',
     };
@@ -562,13 +572,44 @@ export function parseGeminiCraftJson(rawText: string): RawCraftObject | null {
   return extractGeminiCraftPayload(rawText)?.object ?? null;
 }
 
-export function sanitizeCraftOutcome(raw: {
-  word?: unknown;
-  name?: unknown;
-  emoji?: unknown;
-  category?: unknown;
-  lore?: unknown;
-}): CompliantOutcome {
+export function buildFallbackMeaning(first?: string, second?: string): string {
+  const cleanA = typeof first === 'string' ? first.trim() : '';
+  const cleanB = typeof second === 'string' ? second.trim() : '';
+  if (cleanA && cleanB) {
+    return `Crafted from ${cleanA} + ${cleanB}.`;
+  }
+  return 'A newly crafted discovery from the workshop.';
+}
+
+export function sanitizeWordMeaning(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw
+    .replace(/["`<>™®©\r\n\t]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || containsBlockedContent(cleaned)) {
+    return null;
+  }
+  // Keep 1 concise sentence (at most ~115 chars / 18 words)
+  const firstSentence = cleaned.split(/(?<=[.!?])\s+/)[0]?.trim() || cleaned;
+  const words = firstSentence.split(' ').filter(Boolean);
+  const trimmed = (words.length > 18 ? `${words.slice(0, 18).join(' ').replace(/[,;:-]+$/, '')}.` : firstSentence)
+    .slice(0, 120)
+    .trim();
+  return trimmed || null;
+}
+
+export function sanitizeCraftOutcome(
+  raw: {
+    word?: unknown;
+    name?: unknown;
+    emoji?: unknown;
+    meaning?: unknown;
+    category?: unknown;
+    lore?: unknown;
+  },
+  pairContext?: { first?: string; second?: string }
+): CompliantOutcome {
   const safeName = condenseSafeOutcomeWords(raw.name ?? raw.word);
   if (!safeName) {
     return { ...DEFAULT_FALLBACK_OUTCOME };
@@ -584,14 +625,23 @@ export function sanitizeCraftOutcome(raw: {
     ? rawCategory
     : 'Concept';
 
-  const safeLore = rawLore
-    ? rawLore.replace(/["`<>™®©]/g, '').slice(0, 100)
-    : `Forged from elemental synthesis as ${safeName}.`;
+  const sanitizedMeaning = sanitizeWordMeaning(raw.meaning);
+  const sanitizedLore = rawLore
+    ? rawLore.replace(/["`<>™®©]/g, '').slice(0, 120).trim()
+    : '';
+  const fallbackMeaning =
+    pairContext?.first && pairContext?.second
+      ? buildFallbackMeaning(pairContext.first, pairContext.second)
+      : `Forged from elemental synthesis as ${safeName}.`;
+
+  const resolvedMeaning = sanitizedMeaning || sanitizedLore || fallbackMeaning;
+  const safeLore = sanitizedLore || sanitizedMeaning || fallbackMeaning;
 
   return {
     name: safeName,
     word: safeName,
     emoji: sanitizeUnicodeEmoji(raw.emoji),
+    meaning: resolvedMeaning,
     category: safeCategory,
     lore: safeLore,
     source: 'gemini',

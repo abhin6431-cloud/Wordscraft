@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import {
+  buildFallbackMeaning,
   buildZeroPiiCraftPrompt,
   containsBlockedContent,
   sanitizeCraftOutcome,
@@ -10,6 +11,7 @@ import {
 import {
   normalizeCombinationKey,
   PACK_STATIC_OVERRIDES,
+  resolveStaticRecipeMeaning,
   STATIC_STARTER_RECIPES,
 } from '../game/starterRecipes.ts';
 import {
@@ -40,6 +42,7 @@ export interface CraftOutcome {
   word: string;
   name: string;
   emoji: string;
+  meaning: string;
   category: string;
   lore: string;
   source: 'seed' | 'cache' | 'gemini' | 'fallback';
@@ -103,6 +106,7 @@ export function ensureCacheHydrated(): Promise<void> {
             recipeCache.set(key, {
               name: sanitized.name,
               emoji: sanitized.emoji,
+              meaning: typeof val.meaning === 'string' && val.meaning.trim() ? val.meaning.trim() : sanitized.meaning,
               category: sanitized.category,
               lore: sanitized.lore,
             });
@@ -224,11 +228,16 @@ async function resolveWithGeminiModels(
           config: buildGeminiCraftConfig(modelUsed, controller.signal),
         });
 
-        const report = inspectAndLogGeminiResponse(modelUsed, {
-          text: response?.text ?? '',
-          promptFeedback: response?.promptFeedback,
-          candidates: response?.candidates,
-        });
+        const report = inspectAndLogGeminiResponse(
+          modelUsed,
+          {
+            text: response?.text ?? '',
+            promptFeedback: response?.promptFeedback,
+            candidates: response?.candidates,
+          },
+          console,
+          { first, second }
+        );
 
         const normalizedOutput = report.sanitized.name.trim().toLowerCase();
         const isEcho = normalizedOutput === firstLower || normalizedOutput === secondLower;
@@ -260,8 +269,9 @@ async function resolveWithGeminiModels(
           name: compliant.name,
           word: compliant.name,
           emoji: compliant.emoji,
+          meaning: compliant.meaning || buildFallbackMeaning(first, second),
           category: compliant.category,
-          lore: compliant.lore,
+          lore: compliant.lore || compliant.meaning || buildFallbackMeaning(first, second),
           source: 'gemini',
           isNewDiscovery: true,
         };
@@ -270,6 +280,7 @@ async function resolveWithGeminiModels(
         const cachedEntry: CachedRecipe = {
           name: outcome.name,
           emoji: outcome.emoji,
+          meaning: outcome.meaning,
           category: outcome.category,
           lore: outcome.lore,
         };
@@ -285,6 +296,7 @@ async function resolveWithGeminiModels(
           extractionStrategy: report.extractionStrategy,
           name: outcome.name,
           emoji: outcome.emoji,
+          meaning: outcome.meaning,
           category: outcome.category,
           source: 'gemini',
         });
@@ -404,11 +416,13 @@ export async function processCombinePayload(
   // 1. Authoritative seed recipe lookup (pack-aware overrides first, zero API cost)
   const seeded = (packId ? PACK_SEED_OVERRIDES[packId]?.get(pairKey) : undefined) ?? SEED_RECIPES.get(pairKey);
   if (seeded) {
+    const meaning = resolveStaticRecipeMeaning(seeded, first, second);
     return {
       status: 200,
       body: formatOutcomeBody(
         {
           ...seeded,
+          meaning,
           word: seeded.name,
           source: 'seed',
           isNewDiscovery: false,
@@ -425,11 +439,21 @@ export async function processCombinePayload(
       ? { ...memCached, source: 'cache' }
       : await recipeStore.get(pairKey);
   if (cached && cached.name !== 'Dust' && cached.source !== 'fallback') {
+    const rawLore = typeof cached.lore === 'string' ? cached.lore.trim() : '';
+    const isGenericLore =
+      !rawLore || rawLore.toLowerCase().startsWith('forged from elemental synthesis');
+    const resolvedMeaning =
+      typeof cached.meaning === 'string' && cached.meaning.trim()
+        ? cached.meaning.trim()
+        : !isGenericLore
+          ? rawLore
+          : buildFallbackMeaning(first, second);
     recipeCache.set(pairKey, {
       name: cached.name,
       emoji: cached.emoji,
+      meaning: resolvedMeaning,
       category: cached.category,
-      lore: cached.lore,
+      lore: cached.lore || resolvedMeaning,
     });
     return {
       status: 200,
@@ -437,8 +461,9 @@ export async function processCombinePayload(
         {
           name: cached.name,
           emoji: cached.emoji,
+          meaning: resolvedMeaning,
           category: cached.category,
-          lore: cached.lore,
+          lore: cached.lore || resolvedMeaning,
           word: cached.name,
           source: 'cache',
           isNewDiscovery: false,

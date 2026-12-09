@@ -16,9 +16,12 @@ import {
   stripMetadataAndExtractWords,
 } from './craftCompliance';
 
-test('system prompt enforces strict {name, emoji} JSON and bans celebrities, politicians, and brands', () => {
-  assert.match(GOOGLE_PLAY_SYSTEM_PROMPT, /\{"name": "Steam", "emoji": "💨"\}/);
-  assert.match(GOOGLE_PLAY_SYSTEM_PROMPT, /"name" and "emoji"/i);
+test('system prompt enforces strict {name, emoji, meaning} JSON and bans celebrities, politicians, and brands', () => {
+  assert.match(
+    GOOGLE_PLAY_SYSTEM_PROMPT,
+    /\{"name": "Steam", "emoji": "💨", "meaning": "[^"]+"\}/
+  );
+  assert.match(GOOGLE_PLAY_SYSTEM_PROMPT, /"name", "emoji", and "meaning"/i);
   assert.match(GOOGLE_PLAY_SYSTEM_PROMPT, /celebrities/i);
   assert.match(GOOGLE_PLAY_SYSTEM_PROMPT, /political figures/i);
   assert.match(GOOGLE_PLAY_SYSTEM_PROMPT, /brand or trademark/i);

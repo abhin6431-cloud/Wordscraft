@@ -6,6 +6,7 @@ import {
 import {
   lookupStaticRecipe,
   normalizeCombinationKey,
+  resolveStaticRecipeMeaning,
 } from './starterRecipes';
 
 export const COMBINATION_CACHE_STORAGE_KEY = 'ai_craft_combination_cache_v1';
@@ -13,6 +14,7 @@ export const COMBINATION_CACHE_STORAGE_KEY = 'ai_craft_combination_cache_v1';
 export interface LocalCombinationResult {
   name: string;
   emoji: string;
+  meaning: string;
   category: string;
   lore: string;
   source: 'seed' | 'cache';
@@ -21,6 +23,7 @@ export interface LocalCombinationResult {
 interface StoredCombinationEntry {
   name: string;
   emoji: string;
+  meaning?: string;
   category: string;
   lore: string;
   savedAt?: number;
@@ -73,6 +76,30 @@ function readCombinationCacheMap(
   }
 }
 
+function isGenericAutoLore(text: string): boolean {
+  const lower = text.trim().toLowerCase();
+  return (
+    !lower ||
+    lower.startsWith('forged from elemental synthesis') ||
+    lower.startsWith('forged from ')
+  );
+}
+
+function resolveCachedMeaning(
+  rawMeaning: unknown,
+  rawLore: unknown,
+  first: string,
+  second: string
+): string {
+  if (typeof rawMeaning === 'string' && rawMeaning.trim()) {
+    return rawMeaning.trim();
+  }
+  if (typeof rawLore === 'string' && rawLore.trim() && !isGenericAutoLore(rawLore)) {
+    return rawLore.trim();
+  }
+  return `Crafted from ${first.trim()} + ${second.trim()}.`;
+}
+
 export function lookupLocalCachedCombination(
   first: string,
   second: string,
@@ -85,9 +112,11 @@ export function lookupLocalCachedCombination(
   if (!entry || isPoisonedCachedCombination(key, entry)) {
     return null;
   }
+  const meaning = resolveCachedMeaning(entry.meaning, entry.lore, first, second);
   return {
     name: entry.name.trim(),
     emoji: typeof entry.emoji === 'string' && entry.emoji.trim() ? entry.emoji.trim() : '✨',
+    meaning,
     category:
       typeof entry.category === 'string' && entry.category.trim()
         ? entry.category.trim()
@@ -95,7 +124,7 @@ export function lookupLocalCachedCombination(
     lore:
       typeof entry.lore === 'string' && entry.lore.trim()
         ? entry.lore.trim()
-        : `Forged from ${first.trim()} and ${second.trim()}.`,
+        : meaning,
     source: 'cache',
   };
 }
@@ -106,6 +135,7 @@ export function saveLocalCachedCombination(
   outcome: {
     name: string;
     emoji: string;
+    meaning?: string;
     category?: string;
     lore?: string;
     source?: string;
@@ -123,11 +153,13 @@ export function saveLocalCachedCombination(
 
   try {
     const map = readCombinationCacheMap(storage);
+    const resolvedMeaning = resolveCachedMeaning(outcome.meaning, outcome.lore, first, second);
     map[key] = {
       name: outcome.name.trim(),
       emoji: outcome.emoji?.trim() || '✨',
+      meaning: resolvedMeaning,
       category: outcome.category?.trim() || 'Concept',
-      lore: outcome.lore?.trim() || `Forged from ${first.trim()} and ${second.trim()}.`,
+      lore: outcome.lore?.trim() || resolvedMeaning,
       savedAt: Date.now(),
     };
     target.setItem(COMBINATION_CACHE_STORAGE_KEY, JSON.stringify(map));
@@ -151,9 +183,11 @@ export function resolveLocalCombination(
   // 1. Static starter dictionary (order-independent, lowercase, trimmed)
   const staticHit = lookupStaticRecipe(first, second, packId);
   if (staticHit) {
+    const meaning = resolveStaticRecipeMeaning(staticHit, first, second);
     return {
       name: staticHit.name,
       emoji: staticHit.emoji,
+      meaning,
       category: staticHit.category,
       lore: staticHit.lore,
       source: 'seed',
@@ -169,11 +203,18 @@ export function resolveLocalCombination(
   // 3. Existing per-workshop saved recipes fallback
   const workshopHit = findCachedRecipe(workshopRecipes, first, second);
   if (workshopHit) {
+    const meaning = resolveCachedMeaning(
+      (workshopHit as CraftRecipe & { meaning?: string }).meaning,
+      workshopHit.lore,
+      first,
+      second
+    );
     return {
       name: workshopHit.resultName,
       emoji: workshopHit.resultEmoji,
+      meaning,
       category: 'Concept',
-      lore: workshopHit.lore,
+      lore: workshopHit.lore || meaning,
       source: 'cache',
     };
   }
