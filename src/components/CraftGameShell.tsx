@@ -14,6 +14,7 @@ import {
   Calendar,
   Eraser,
   Flag,
+  HelpCircle,
   Layers,
   Lightbulb,
   Link2,
@@ -72,6 +73,13 @@ import {
   saveLocalCachedCombination,
 } from '../game/localRecipeCache';
 import { fetchWithTimeout, isDeviceOnline } from '../game/networkGuard';
+import {
+  ACTIVE_LEVEL_TUTORIAL_STEPS,
+  CRAFTING_TUTORIAL_STEPS,
+  hasSeenTutorial,
+  HOME_TUTORIAL_STEPS,
+  markTutorialSeen,
+} from '../game/spotlightTutorial';
 import { loadBestWordChainStreak } from '../game/wordChain';
 import { AdMobBanner } from './AdMobBanner';
 import { AdMobOverlayModal } from './AdMobOverlayModal';
@@ -83,6 +91,7 @@ import { LevelCompleteModal } from './LevelCompleteModal';
 import { LevelsModal } from './LevelsModal';
 import { PrivacyPolicyView } from './PrivacyPolicyView';
 import { ReportElementModal } from './ReportElementModal';
+import { SpotlightTutorial } from './SpotlightTutorial';
 import { WordChainModal } from './WordChainModal';
 
 type ShellPhase = 'title' | 'playing' | 'paused' | 'word-chain';
@@ -178,6 +187,55 @@ export const CraftGameShell: FC = () => {
   const [wordChainOpen, setWordChainOpen] = useState(false);
   const [privacyPolicyOpen, setPrivacyPolicyOpen] = useState(false);
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+  const [homeTutorialOpen, setHomeTutorialOpen] = useState<boolean>(
+    () => phase === 'title' && !hasSeenTutorial('home')
+  );
+  const [craftingTutorialOpen, setCraftingTutorialOpen] = useState<boolean>(
+    () => phase === 'playing' && activeLevelId === null && !hasSeenTutorial('crafting')
+  );
+  const [activeLevelTutorialOpen, setActiveLevelTutorialOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (phase === 'title') {
+      setCraftingTutorialOpen(false);
+      setActiveLevelTutorialOpen(false);
+      if (!hasSeenTutorial('home')) {
+        setHomeTutorialOpen(true);
+      }
+    } else if (phase === 'playing') {
+      setHomeTutorialOpen(false);
+      if (activeLevelId !== null) {
+        setCraftingTutorialOpen(false);
+        if (!hasSeenTutorial('active-level')) {
+          setActiveLevelTutorialOpen(true);
+        }
+      } else {
+        setActiveLevelTutorialOpen(false);
+        if (!hasSeenTutorial('crafting')) {
+          setCraftingTutorialOpen(true);
+        }
+      }
+    } else {
+      setHomeTutorialOpen(false);
+      setCraftingTutorialOpen(false);
+      setActiveLevelTutorialOpen(false);
+    }
+  }, [phase, activeLevelId]);
+
+  const handleCloseHomeTutorial = useCallback(() => {
+    markTutorialSeen('home');
+    setHomeTutorialOpen(false);
+  }, []);
+
+  const handleCloseCraftingTutorial = useCallback(() => {
+    markTutorialSeen('crafting');
+    setCraftingTutorialOpen(false);
+  }, []);
+
+  const handleCloseActiveLevelTutorial = useCallback(() => {
+    markTutorialSeen('active-level');
+    setActiveLevelTutorialOpen(false);
+  }, []);
   const [feedback, setFeedback] = useState<DiscoveryFeedback | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(() => isDeviceOnline());
@@ -1306,6 +1364,7 @@ export const CraftGameShell: FC = () => {
           selectedSection={titleSection}
           packId={activePackId}
           discoveredCount={visibleElements.length}
+          highestUnlockedLevel={currentModeLevelProgress.highestUnlockedLevel}
           wordChainBestStreak={wordChainBestStreak}
           muted={muted}
           onSelectPack={(nextPackId) => {
@@ -1313,9 +1372,30 @@ export const CraftGameShell: FC = () => {
             handleSwitchPack(nextPackId);
           }}
           onSelectWordChain={() => setTitleSection('word-chain')}
-          onStart={() => setPhase(titleSection === 'word-chain' ? 'word-chain' : 'playing')}
+          onStart={() => {
+            if (homeTutorialOpen) {
+              markTutorialSeen('home');
+              setHomeTutorialOpen(false);
+            }
+            setPhase(titleSection === 'word-chain' ? 'word-chain' : 'playing');
+          }}
+          onOpenLevels={() => {
+            if (homeTutorialOpen) {
+              markTutorialSeen('home');
+              setHomeTutorialOpen(false);
+            }
+            setPhase('playing');
+            setLevelsModalOpen(true);
+          }}
           onToggleMute={handleToggleMute}
+          onOpenTutorial={() => setHomeTutorialOpen(true)}
           onOpenPrivacyPolicy={() => setPrivacyPolicyOpen(true)}
+        />
+        <SpotlightTutorial
+          isOpen={homeTutorialOpen && !privacyPolicyOpen}
+          steps={HOME_TUTORIAL_STEPS}
+          onComplete={handleCloseHomeTutorial}
+          onSkip={handleCloseHomeTutorial}
         />
         {privacyPolicyOpen && (
           <PrivacyPolicyView
@@ -1368,33 +1448,78 @@ export const CraftGameShell: FC = () => {
     <main className="w-screen h-screen overflow-hidden bg-[#111620] text-[#F4EFE6] flex flex-col">
       {/* Compact Game Shell Top Bar */}
       <header className="shrink-0 bg-[#141923] border-b border-[#F4EFE6]/10">
-        <div className="flex items-center justify-between gap-1 sm:gap-3 px-2 sm:px-4 py-2 sm:py-2.5">
-          <div className="flex items-center gap-1.5 sm:gap-4 shrink-0">
-            <div className="hidden sm:flex items-center gap-2 shrink-0">
-              <span className="font-display font-bold text-lg tracking-tight text-[#F4EFE6]">
+        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 sm:gap-3 px-2.5 sm:px-4 py-2 sm:py-2.5">
+          <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-4 w-full sm:w-auto shrink-0">
+            <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+              <span className="font-display font-bold text-base sm:text-lg tracking-tight text-[#F4EFE6] whitespace-nowrap shrink-0">
                 AI Craft
               </span>
+
+              <div
+                data-tour="craft-progress"
+                className="flex items-center gap-1.5 sm:gap-2.5 text-xs sm:text-sm text-[#CBD5E1] whitespace-nowrap rounded-lg px-2 py-1 bg-[#181F2C]/80 border border-[#F4EFE6]/10"
+              >
+                <span aria-label={`Discovered elements: ${visibleElements.length}`}>
+                  <span className="hidden sm:inline">Discovered </span>
+                  <span className="sm:hidden" aria-hidden="true">✨</span>
+                  <strong data-testid="discovered-count" className="font-mono-tabular text-[#FBBF24]">
+                    {visibleElements.length}
+                  </strong>
+                </span>
+                <span aria-hidden="true" className="opacity-35">·</span>
+                <span
+                  aria-label={`Level ${
+                    activeLevel ? activeLevel.id : currentModeLevelProgress.highestUnlockedLevel
+                  } of 100`}
+                >
+                  <span className="text-[#94A3B8]">Lvl </span>
+                  <strong data-testid="header-level-count" className="font-mono-tabular text-[#14B8A6]">
+                    {activeLevel ? activeLevel.id : currentModeLevelProgress.highestUnlockedLevel}
+                  </strong>
+                  <span className="hidden sm:inline text-[#64748B]">/100</span>
+                </span>
+                <span aria-hidden="true" className="hidden md:inline opacity-35">·</span>
+                <span className="hidden md:inline">
+                  AI Firsts{' '}
+                  <strong className="font-mono-tabular text-[#14B8A6]">
+                    {firstDiscoveryCount}
+                  </strong>
+                </span>
+              </div>
             </div>
 
-            <div className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm text-[#CBD5E1] whitespace-nowrap">
-              <span aria-label={`Discovered elements: ${visibleElements.length}`}>
-                <span className="hidden sm:inline">Discovered </span>
-                <span className="sm:hidden" aria-hidden="true">✨</span>
-                <strong data-testid="discovered-count" className="font-mono-tabular text-[#FBBF24]">
-                  {visibleElements.length}
-                </strong>
-              </span>
-              <span aria-hidden="true" className="hidden sm:inline opacity-40">·</span>
-              <span className="hidden sm:inline">
-                AI Firsts{' '}
-                <strong className="font-mono-tabular text-[#14B8A6]">
-                  {firstDiscoveryCount}
-                </strong>
-              </span>
+            {/* Mobile-only right utility trio (?, Mute, Pause) so row 1 never overflows */}
+            <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                data-testid="craft-help-btn-mobile"
+                onClick={() => setCraftingTutorialOpen(true)}
+                aria-label="How to Play"
+                title="How to Play"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#14B8A6]/35 text-[#99F6E4] hover:text-[#F4EFE6] transition-colors cursor-pointer"
+              >
+                <HelpCircle className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                aria-label={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
+                className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-[#F4EFE6] transition-colors cursor-pointer"
+              >
+                {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPhase('paused')}
+                aria-label="Pause workshop (P or Escape)"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-[#F4EFE6] transition-colors cursor-pointer"
+              >
+                <Pause className="w-4 h-4" />
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <div className="flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 w-full sm:w-auto shrink-0">
             {!isOnline && (
               <span
                 data-testid="offline-badge"
@@ -1407,6 +1532,7 @@ export const CraftGameShell: FC = () => {
 
             <button
               type="button"
+              data-tour="craft-levels-btn"
               data-testid="levels-btn"
               onClick={() => setLevelsModalOpen(true)}
               aria-label={
@@ -1414,10 +1540,10 @@ export const CraftGameShell: FC = () => {
                   ? `Levels: Playing Level ${activeLevel.id} (${activeLevel.targetName})`
                   : `Open Levels (Level ${currentModeLevelProgress.highestUnlockedLevel} unlocked)`
               }
-              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeLevel
                   ? 'bg-[#232C3D] hover:bg-[#2C374C] border-[#FBBF24]/60 text-[#F4EFE6]'
-                  : 'bg-[#181F2C] hover:bg-[#232C3D] border-[#FBBF24]/40 text-[#F4EFE6]'
+                  : 'bg-[#181F2C] hover:bg-[#232C3D] border-[#FBBF24]/45 text-[#F4EFE6]'
               }`}
             >
               <Layers className="w-3.5 h-3.5 text-[#FBBF24]" />
@@ -1429,7 +1555,7 @@ export const CraftGameShell: FC = () => {
               data-testid="daily-challenge-btn"
               onClick={() => setDailyModalOpen(true)}
               aria-label={`Daily challenge: Craft ${dailyProgress.targetName}, ${dailyProgress.moves} moves`}
-              className={`inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 sm:py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 dailyProgress.solvedAt !== null
                   ? 'bg-[#12332D] hover:bg-[#164139] border-[#14B8A6]/50 text-[#99F6E4]'
                   : 'bg-[#181F2C] hover:bg-[#232C3D] border-[#E07A38]/45 text-[#F4EFE6]'
@@ -1458,7 +1584,7 @@ export const CraftGameShell: FC = () => {
               type="button"
               onClick={() => setCompendiumOpen(true)}
               aria-label={`Recipes (${visibleRecipes.length})`}
-              className="inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-xs font-semibold text-[#F4EFE6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-xs font-semibold text-[#F4EFE6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <BookOpen className="w-3.5 h-3.5 text-[#FBBF24]" />
               <span className="hidden md:inline">Recipes</span>
@@ -1478,9 +1604,20 @@ export const CraftGameShell: FC = () => {
 
             <button
               type="button"
+              data-testid="craft-help-btn"
+              onClick={() => setCraftingTutorialOpen(true)}
+              aria-label="How to Play"
+              title="How to Play"
+              className="hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#14B8A6]/35 text-[#99F6E4] hover:text-[#F4EFE6] transition-colors cursor-pointer"
+            >
+              <HelpCircle className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={handleToggleMute}
               aria-label={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
-              className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-[#F4EFE6] transition-colors cursor-pointer"
+              className="hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-[#F4EFE6] transition-colors cursor-pointer"
             >
               {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </button>
@@ -1489,7 +1626,7 @@ export const CraftGameShell: FC = () => {
               type="button"
               onClick={() => setPhase('paused')}
               aria-label="Pause workshop (P or Escape)"
-              className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-[#F4EFE6] transition-colors cursor-pointer"
+              className="hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-[#F4EFE6] transition-colors cursor-pointer"
             >
               <Pause className="w-4 h-4" />
             </button>
@@ -1503,7 +1640,7 @@ export const CraftGameShell: FC = () => {
             className="border-t border-[#F4EFE6]/10 bg-[#181F2C]/90 px-2.5 sm:px-4 py-1.5 flex flex-col gap-1.5"
           >
             <div className="flex items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 min-w-0">
+              <div data-tour="active-level-goal" className="flex items-center gap-2 min-w-0">
                 <span className="px-1.5 py-0.5 rounded bg-[#FBBF24]/15 border border-[#FBBF24]/40 font-mono-tabular font-bold text-[11px] text-[#FBBF24] shrink-0">
                   Lvl {activeLevel.id}
                 </span>
@@ -1521,7 +1658,18 @@ export const CraftGameShell: FC = () => {
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div data-tour="active-level-hint" className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-testid="active-level-help-btn"
+                  onClick={() => setActiveLevelTutorialOpen(true)}
+                  aria-label="How Level Mode Works"
+                  title="How Level Mode Works"
+                  className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-[#111620] hover:bg-[#232C3D] border border-[#14B8A6]/35 text-[#99F6E4] hover:text-[#F4EFE6] transition-colors cursor-pointer"
+                >
+                  <HelpCircle className="w-3.5 h-3.5" />
+                </button>
+
                 <button
                   type="button"
                   data-testid="level-hint-btn"
@@ -1794,7 +1942,7 @@ export const CraftGameShell: FC = () => {
 
         {/* Right / Bottom Discovered Element Dock */}
         <aside className="shrink-0 w-full lg:w-[360px] h-[42vh] lg:h-full bg-[#141923] border-t lg:border-t-0 lg:border-l border-[#F4EFE6]/10 flex flex-col min-h-0">
-          <div className="p-3.5 border-b border-[#F4EFE6]/10 space-y-2.5">
+          <div className="p-4 border-b border-[#F4EFE6]/10 space-y-3">
             <div className="flex items-center gap-2">
               <div className="relative flex-1 min-w-0">
                 <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1841,13 +1989,13 @@ export const CraftGameShell: FC = () => {
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3.5">
+          <div data-tour="craft-elements" className="flex-1 overflow-y-auto p-4">
             {filteredElements.length === 0 ? (
               <div className="py-8 text-center text-xs text-[#94A3B8]">
                 No matching elements found.
               </div>
             ) : (
-              <div className="flex flex-wrap gap-2 content-start">
+              <div className="flex flex-wrap gap-2.5 content-start">
                 {filteredElements.map((el) => {
                   const isDockSelected = selectedDockElement?.id === el.id;
                   const canReport = !isStarterElement(el.id);
@@ -1959,6 +2107,8 @@ export const CraftGameShell: FC = () => {
       {wordChainOpen && (
         <WordChainModal
           isOnline={isOnline}
+          muted={muted}
+          onToggleMute={handleToggleMute}
           onClose={() => {
             setWordChainBestStreak(loadBestWordChainStreak());
             setWordChainOpen(false);
@@ -2012,6 +2162,42 @@ export const CraftGameShell: FC = () => {
           onClose={() => setPrivacyPolicyOpen(false)}
         />
       )}
+
+      <SpotlightTutorial
+        isOpen={
+          craftingTutorialOpen &&
+          !activeLevelTutorialOpen &&
+          phase === 'playing' &&
+          !levelsModalOpen &&
+          !compendiumOpen &&
+          !dailyModalOpen &&
+          !wordChainOpen &&
+          !levelCompletionSummary &&
+          !reportTarget &&
+          !privacyPolicyOpen
+        }
+        steps={CRAFTING_TUTORIAL_STEPS}
+        onComplete={handleCloseCraftingTutorial}
+        onSkip={handleCloseCraftingTutorial}
+      />
+
+      <SpotlightTutorial
+        isOpen={
+          activeLevelTutorialOpen &&
+          activeLevel !== null &&
+          phase === 'playing' &&
+          !levelsModalOpen &&
+          !compendiumOpen &&
+          !dailyModalOpen &&
+          !wordChainOpen &&
+          !levelCompletionSummary &&
+          !reportTarget &&
+          !privacyPolicyOpen
+        }
+        steps={ACTIVE_LEVEL_TUTORIAL_STEPS}
+        onComplete={handleCloseActiveLevelTutorial}
+        onSkip={handleCloseActiveLevelTutorial}
+      />
 
       <AdMobOverlayModal />
     </main>

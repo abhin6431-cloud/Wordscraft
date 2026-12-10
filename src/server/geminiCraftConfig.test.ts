@@ -62,18 +62,32 @@ test('buildGeminiCraftConfig includes temperature 0.65 for standard models and L
   assert.equal(hydrogenConfig.abortSignal, controller.signal);
 });
 
-test('buildGeminiWordChainConfig defines Word Chain JSON schema fields and model-aware options', () => {
+test('buildGeminiWordChainConfig defines strict 9-field Word Chain JSON schema and model-aware options', () => {
   const config = buildGeminiWordChainConfig('gemini-2.5-flash');
   const schema = config.responseSchema as Schema;
   assert.equal(config.responseMimeType, 'application/json');
   assert.equal(config.temperature, WORD_CHAIN_TEMPERATURE);
   assert.equal(config.temperature, 0.7);
-  assert.deepEqual(schema.required, ['isValidPlayerWord']);
-  assert.ok(schema.properties?.isValidPlayerWord);
-  assert.ok(schema.properties?.rejectReason);
-  assert.ok(schema.properties?.aiWord);
-  assert.ok(schema.properties?.emoji);
-  assert.ok(schema.properties?.reply);
+  assert.deepEqual(schema.required, [
+    'isValid',
+    'errorType',
+    'suggestedSpelling',
+    'feedbackMessage',
+    'playerWordMeaning',
+    'aiReplyWord',
+    'aiReplyEmoji',
+    'aiReplyMeaning',
+    'aiReactionTaunt',
+  ]);
+  assert.ok(schema.properties?.isValid);
+  assert.ok(schema.properties?.errorType);
+  assert.ok(schema.properties?.suggestedSpelling);
+  assert.ok(schema.properties?.feedbackMessage);
+  assert.ok(schema.properties?.playerWordMeaning);
+  assert.ok(schema.properties?.aiReplyWord);
+  assert.ok(schema.properties?.aiReplyEmoji);
+  assert.ok(schema.properties?.aiReplyMeaning);
+  assert.ok(schema.properties?.aiReactionTaunt);
 
   const hydrogenConfig = buildGeminiWordChainConfig('gemini-4-hydrogen');
   assert.equal(hydrogenConfig.temperature, undefined);

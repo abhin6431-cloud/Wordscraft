@@ -221,25 +221,94 @@ test('POST /api/combine returns 503 with GEMINI_API_KEY guidance when key is uns
   }
 });
 
-test('POST /api/word-chain validates player word and responds with a linked AI word', async () => {
+test('POST /api/word-chain returns strict 9-field battle schema with meanings, taunts, wildcard, reroll, and mistake detection', async () => {
   const prevKey = process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_API_KEY;
   try {
-    const { res, getResult } = createMockRes();
+    // 1. Valid turn
+    const okRes = createMockRes();
     await wordChainHandler(
       {
         method: 'POST',
         body: { playerWord: 'Apple', requiredLetter: 'A', usedWords: ['Aloha'] },
       },
-      res
+      okRes.res
     );
-    const result = getResult();
-
+    const result = okRes.getResult();
     assert.equal(result.statusCode, 200);
+    assert.equal(result.body.isValid, true);
+    assert.equal(result.body.errorType, 'none');
+    assert.equal(result.body.suggestedSpelling, null);
+    assert.equal(result.body.feedbackMessage, null);
+    assert.equal(typeof result.body.playerWordMeaning, 'string');
+    assert.equal(typeof result.body.aiReplyWord, 'string');
+    assert.equal((result.body.aiReplyWord as string)[0]?.toUpperCase(), 'E');
+    assert.equal(typeof result.body.aiReplyEmoji, 'string');
+    assert.equal(typeof result.body.aiReplyMeaning, 'string');
+    assert.equal(typeof result.body.aiReactionTaunt, 'string');
     assert.equal(result.body.accepted, true);
     assert.equal(result.body.isValidPlayerWord, true);
-    assert.equal(typeof result.body.aiWord, 'string');
-    assert.equal((result.body.aiWord as string)[0]?.toUpperCase(), 'E');
+
+    // 2. Wildcard bypasses starting letter check
+    const wildRes = createMockRes();
+    await wordChainHandler(
+      {
+        method: 'POST',
+        body: { playerWord: 'Vortex', requiredLetter: 'M', usedWords: [], wildcardActive: true },
+      },
+      wildRes.res
+    );
+    const wild = wildRes.getResult();
+    assert.equal(wild.statusCode, 200);
+    assert.equal(wild.body.isValid, true);
+    assert.equal((wild.body.aiReplyWord as string)[0]?.toUpperCase(), 'X');
+
+    // 3. Misspelled detection
+    const typoRes = createMockRes();
+    await wordChainHandler(
+      {
+        method: 'POST',
+        body: { playerWord: 'ELPHANT', requiredLetter: 'E', usedWords: [] },
+      },
+      typoRes.res
+    );
+    const typo = typoRes.getResult();
+    assert.equal(typo.statusCode, 200);
+    assert.equal(typo.body.isValid, false);
+    assert.equal(typo.body.errorType, 'misspelled');
+    assert.equal(typo.body.suggestedSpelling, 'ELEPHANT');
+    assert.match(String(typo.body.feedbackMessage), /ELEPHANT/);
+
+    // 4. Wrong starting letter
+    const wrongRes = createMockRes();
+    await wordChainHandler(
+      {
+        method: 'POST',
+        body: { playerWord: 'Tiger', requiredLetter: 'M', usedWords: [] },
+      },
+      wrongRes.res
+    );
+    const wrong = wrongRes.getResult();
+    assert.equal(wrong.statusCode, 200);
+    assert.equal(wrong.body.isValid, false);
+    assert.equal(wrong.body.errorType, 'wrong_letter');
+    assert.equal(wrong.body.feedbackMessage, "Must start with 'M'");
+
+    // 5. Reroll lifeline
+    const rerollRes = createMockRes();
+    await wordChainHandler(
+      {
+        method: 'POST',
+        body: { reroll: true, rerollStartLetter: 'P', usedWords: ['Prism'] },
+      },
+      rerollRes.res
+    );
+    const reroll = rerollRes.getResult();
+    assert.equal(reroll.statusCode, 200);
+    assert.equal(reroll.body.isValid, true);
+    assert.equal((reroll.body.aiReplyWord as string)[0]?.toUpperCase(), 'P');
+    assert.notEqual(String(reroll.body.aiReplyWord).toLowerCase(), 'prism');
+    assert.equal(typeof reroll.body.aiReplyMeaning, 'string');
   } finally {
     if (prevKey !== undefined) {
       process.env.GEMINI_API_KEY = prevKey;

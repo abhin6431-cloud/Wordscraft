@@ -32,10 +32,15 @@ import {
   type StoredRecipeRecord,
 } from './recipeStore.ts';
 import {
+  classifyLocalWordInput,
+  findClosestSpellingSuggestion,
   getRequiredNextLetter,
+  isTrapEndingLetter,
+  lookupLocalWordMeaning,
   parseWordChainJson,
   pickFallbackWord,
   validatePlayerWord,
+  type WordChainErrorType,
 } from '../game/wordChain.ts';
 
 export interface CraftOutcome {
@@ -517,14 +522,21 @@ export async function processCombinePayload(
   };
 }
 
-async function resolveWordChainTurn(
-  playerWord: string,
-  requiredLetter: string,
-  usedWords: string[]
-): Promise<{
+interface WordChainBattleResponse {
+  // Strict 9-field Word Chain battle schema
+  isValid: boolean;
+  errorType: WordChainErrorType;
+  suggestedSpelling: string | null;
+  feedbackMessage: string | null;
+  playerWordMeaning: string | null;
+  aiReplyWord: string | null;
+  aiReplyEmoji: string | null;
+  aiReplyMeaning: string | null;
+  aiReactionTaunt: string;
+  // Backward-compatible metadata fields
   accepted: boolean;
-  reason?: string;
   isValidPlayerWord: boolean;
+  reason?: string;
   rejectReason?: string;
   word?: string;
   aiWord?: string;
@@ -533,11 +545,179 @@ async function resolveWordChainTurn(
   nextLetter?: string;
   source: 'gemini' | 'fallback';
   exhausted: boolean;
-}> {
+}
+
+function sanitizeDictionaryMeaning(raw: unknown, fallback: string | null): string | null {
+  if (typeof raw !== 'string') return fallback;
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (!clean || containsBlockedContent(clean)) return fallback;
+  return clean.slice(0, 140);
+}
+
+function sanitizeTaunt(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (!clean || containsBlockedContent(clean)) return fallback;
+  return clean.slice(0, 130);
+}
+
+function buildFallbackTaunt(
+  playerWord: string,
+  aiReplyWord: string,
+  isReroll = false
+): string {
+  if (isReroll) {
+    return `Fine, I'll swap to "${aiReplyWord}"—let's see you answer that!`;
+  }
+  const aiEnd = getRequiredNextLetter(aiReplyWord);
+  if (isTrapEndingLetter(playerWord)) {
+    return `Ouch! Dropping a "${getRequiredNextLetter(playerWord)}" trap? Bold move!`;
+  }
+  if (playerWord.length >= 8) {
+    return `Impressive ${playerWord.length}-letter strike! Can you keep that up?`;
+  }
+  if (isTrapEndingLetter(aiReplyWord)) {
+    return `Good luck wriggling out of "${aiEnd}"!`;
+  }
+  return `Solid link! Now give me something starting with "${aiEnd}".`;
+}
+
+function normalizeErrorType(raw: unknown): WordChainErrorType {
+  if (
+    raw === 'none' ||
+    raw === 'misspelled' ||
+    raw === 'wrong_letter' ||
+    raw === 'already_used' ||
+    raw === 'not_a_word'
+  ) {
+    return raw;
+  }
+  return 'not_a_word';
+}
+
+async function resolveWordChainReroll(
+  rerollStartLetter: string,
+  usedWords: string[]
+): Promise<WordChainBattleResponse> {
   const ai = getGeminiClient();
   const availableModels = ai ? quotaTracker.getAvailableModels(GEMINI_MODEL_CHAIN) : [];
-  const recentUsed = usedWords.slice(-40).join(', ');
-  const prompt = `Player submitted word: "${playerWord}". Required starting letter for your reply word: "${requiredLetter}". Already used words (do not repeat): ${recentUsed || 'None'}. Validate the player's word and return JSON.`;
+  const recentUsed = usedWords.slice(-50).join(', ');
+  const prompt = `reroll: true. Pick a brand-new, unrepeated, family-friendly English single word starting with "${rerollStartLetter}". Do NOT use any word in this list: ${recentUsed || 'None'}. Return strict JSON with isValid: true, errorType: "none", suggestedSpelling: null, feedbackMessage: null, playerWordMeaning: null, aiReplyWord, aiReplyEmoji, aiReplyMeaning ("part of speech — concise definition"), and a playful 1-sentence aiReactionTaunt.`;
+
+  for (const modelUsed of availableModels) {
+    if (!ai) break;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
+    try {
+      const response = await ai.models.generateContent({
+        model: modelUsed,
+        contents: prompt,
+        config: buildGeminiWordChainConfig(modelUsed, controller.signal),
+      });
+      const parsed = parseWordChainJson(response?.text ?? '');
+      if (!parsed) continue;
+      const rawCandidate =
+        typeof parsed.aiReplyWord === 'string' && parsed.aiReplyWord.trim()
+          ? parsed.aiReplyWord.trim()
+          : typeof parsed.aiWord === 'string'
+            ? parsed.aiWord.trim()
+            : '';
+      const check = validatePlayerWord(rawCandidate, rerollStartLetter, usedWords);
+      if (check.valid && !containsBlockedContent(check.normalizedWord)) {
+        const aiEmoji = sanitizeUnicodeEmoji(
+          typeof parsed.aiReplyEmoji === 'string'
+            ? parsed.aiReplyEmoji
+            : typeof parsed.emoji === 'string'
+              ? parsed.emoji
+              : ''
+        );
+        const aiMeaning =
+          sanitizeDictionaryMeaning(
+            parsed.aiReplyMeaning,
+            lookupLocalWordMeaning(check.normalizedWord) ??
+              `noun — a fresh word starting with ${rerollStartLetter}`
+          ) ?? `noun — a fresh word starting with ${rerollStartLetter}`;
+        const taunt = sanitizeTaunt(
+          parsed.aiReactionTaunt ?? parsed.reply,
+          buildFallbackTaunt('', check.normalizedWord, true)
+        );
+        return {
+          isValid: true,
+          errorType: 'none',
+          suggestedSpelling: null,
+          feedbackMessage: null,
+          playerWordMeaning: null,
+          aiReplyWord: check.normalizedWord,
+          aiReplyEmoji: aiEmoji,
+          aiReplyMeaning: aiMeaning,
+          aiReactionTaunt: taunt,
+          accepted: true,
+          isValidPlayerWord: true,
+          word: check.normalizedWord,
+          aiWord: check.normalizedWord,
+          emoji: aiEmoji,
+          reply: taunt,
+          nextLetter: getRequiredNextLetter(check.normalizedWord),
+          source: 'gemini',
+          exhausted: false,
+        };
+      }
+    } catch (err) {
+      if (isQuotaOrRateLimitError(err)) {
+        quotaTracker.markRateLimited(modelUsed, parseRetryDelayMs(err));
+        continue;
+      }
+      if (isModelNotFoundError(err)) {
+        quotaTracker.markUnavailable(modelUsed);
+        continue;
+      }
+      continue;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  const fallback = pickFallbackWord(rerollStartLetter, usedWords);
+  const taunt = buildFallbackTaunt('', fallback.word, true);
+  return {
+    isValid: true,
+    errorType: 'none',
+    suggestedSpelling: null,
+    feedbackMessage: null,
+    playerWordMeaning: null,
+    aiReplyWord: fallback.word,
+    aiReplyEmoji: fallback.emoji,
+    aiReplyMeaning: fallback.meaning,
+    aiReactionTaunt: taunt,
+    accepted: true,
+    isValidPlayerWord: true,
+    word: fallback.word,
+    aiWord: fallback.word,
+    emoji: fallback.emoji,
+    reply: taunt,
+    nextLetter: getRequiredNextLetter(fallback.word),
+    source: 'fallback',
+    exhausted: fallback.exhausted,
+  };
+}
+
+async function resolveWordChainTurn(
+  playerWord: string,
+  playerRequiredLetter: string,
+  aiRequiredLetter: string,
+  usedWords: string[],
+  wildcardActive: boolean
+): Promise<WordChainBattleResponse> {
+  const ai = getGeminiClient();
+  const availableModels = ai ? quotaTracker.getAvailableModels(GEMINI_MODEL_CHAIN) : [];
+  const exactActiveUsedSet = new Set(
+    usedWords.map((w) => w.trim().toLowerCase()).filter(Boolean)
+  );
+  const normalizedPlayerLower = playerWord.trim().toLowerCase();
+  const recentUsed = usedWords.slice(-45).join(', ');
+  const prompt = wildcardActive
+    ? `Player submitted word: "${playerWord}". Wildcard lifeline is ACTIVE: ANY starting letter A-Z is valid for the player's word (do NOT return errorType "wrong_letter"). The player's word is NOT in the active chain (do NOT return errorType "already_used"). Required starting letter for your AI reply word: "${aiRequiredLetter}". Active chain words (do not repeat in your aiReplyWord): ${recentUsed || 'None'}. Validate that "${playerWord}" is a real, correctly spelled English word, include concise "part of speech — definition" meanings for both valid words, and return strict JSON.`
+    : `Player submitted word: "${playerWord}". Required starting letter for player's word: "${playerRequiredLetter}" (already verified to match). The player's word is NOT in the active chain (do NOT return errorType "already_used"). Required starting letter for your AI reply word: "${aiRequiredLetter}". Active chain words (do not repeat in your aiReplyWord): ${recentUsed || 'None'}. Validate that "${playerWord}" is a real, correctly spelled English word (detect spelling mistakes with suggestedSpelling if misspelled), include concise "part of speech — definition" meanings for both valid words, and return strict JSON.`;
 
   for (const modelUsed of availableModels) {
     if (!ai) break;
@@ -556,47 +736,161 @@ async function resolveWordChainTurn(
         continue;
       }
 
-      if (parsed.isValidPlayerWord === false) {
-        const rejectReason =
-          typeof parsed.rejectReason === 'string' && parsed.rejectReason.trim()
-            ? parsed.rejectReason.trim().slice(0, 140)
-            : `"${playerWord}" does not look like a standard English word. Try another!`;
+      const explicitValid =
+        typeof parsed.isValid === 'boolean'
+          ? parsed.isValid
+          : typeof parsed.isValidPlayerWord === 'boolean'
+            ? parsed.isValidPlayerWord
+            : null;
+      if (explicitValid === null) {
+        continue;
+      }
+
+      if (explicitValid === false) {
+        const errorType = normalizeErrorType(parsed.errorType);
+        const rawFeedbackLower = String(
+          parsed.feedbackMessage ?? parsed.rejectReason ?? ''
+        ).toLowerCase();
+        // Never allow Gemini to hallucinate "already_used" when exact-match active chain check proves the word is fresh
+        if (
+          (errorType === 'already_used' || rawFeedbackLower.includes('already used')) &&
+          !exactActiveUsedSet.has(normalizedPlayerLower)
+        ) {
+          continue;
+        }
+        // Never allow Gemini to hallucinate "wrong_letter" when starting letter matches or Wildcard is active
+        if (
+          errorType === 'wrong_letter' &&
+          (wildcardActive ||
+            normalizedPlayerLower.startsWith(playerRequiredLetter.trim().toLowerCase()))
+        ) {
+          continue;
+        }
+        const suggested =
+          typeof parsed.suggestedSpelling === 'string' && parsed.suggestedSpelling.trim()
+            ? parsed.suggestedSpelling.trim().toUpperCase().slice(0, 32)
+            : null;
+        const defaultFeedback =
+          errorType === 'misspelled' && suggested
+            ? `Spelling mistake! Did you mean ${suggested}?`
+            : errorType === 'wrong_letter'
+              ? `Must start with '${playerRequiredLetter}'`
+              : errorType === 'already_used'
+                ? 'Already used in this chain!'
+                : 'Not a recognized English word';
+        const feedbackMessage =
+          typeof parsed.feedbackMessage === 'string' && parsed.feedbackMessage.trim()
+            ? parsed.feedbackMessage.trim().slice(0, 140)
+            : typeof parsed.rejectReason === 'string' && parsed.rejectReason.trim()
+              ? parsed.rejectReason.trim().slice(0, 140)
+              : defaultFeedback;
+        const taunt = sanitizeTaunt(
+          parsed.aiReactionTaunt,
+          errorType === 'misspelled'
+            ? 'Careful with that keyboard—check your spelling!'
+            : 'Nice try, but that word will not fly!'
+        );
         return {
+          isValid: false,
+          errorType: errorType === 'none' ? 'not_a_word' : errorType,
+          suggestedSpelling: errorType === 'misspelled' ? suggested : null,
+          feedbackMessage,
+          playerWordMeaning: null,
+          aiReplyWord: null,
+          aiReplyEmoji: null,
+          aiReplyMeaning: null,
+          aiReactionTaunt: taunt,
           accepted: false,
-          reason: rejectReason,
           isValidPlayerWord: false,
-          rejectReason,
+          reason: feedbackMessage,
+          rejectReason: feedbackMessage,
+          reply: taunt,
           source: 'gemini',
           exhausted: false,
         };
       }
 
-      const candidateName = typeof parsed.aiWord === 'string' ? parsed.aiWord.trim() : '';
-      const check = validatePlayerWord(candidateName, requiredLetter, usedWords);
+      const rawAiWord =
+        typeof parsed.aiReplyWord === 'string' && parsed.aiReplyWord.trim()
+          ? parsed.aiReplyWord.trim()
+          : typeof parsed.aiWord === 'string'
+            ? parsed.aiWord.trim()
+            : '';
+      const check = validatePlayerWord(rawAiWord, aiRequiredLetter, usedWords);
+
+      const playerMeaning =
+        sanitizeDictionaryMeaning(
+          parsed.playerWordMeaning,
+          lookupLocalWordMeaning(playerWord) ?? 'noun — an English vocabulary word played in the chain'
+        ) ?? 'noun — an English vocabulary word played in the chain';
 
       if (check.valid && !containsBlockedContent(check.normalizedWord)) {
         const safeEmoji = sanitizeUnicodeEmoji(
-          typeof parsed.emoji === 'string' ? parsed.emoji : ''
+          typeof parsed.aiReplyEmoji === 'string'
+            ? parsed.aiReplyEmoji
+            : typeof parsed.emoji === 'string'
+              ? parsed.emoji
+              : ''
         );
-        const safeReply =
-          typeof parsed.reply === 'string' &&
-          parsed.reply.trim() &&
-          !containsBlockedContent(parsed.reply)
-            ? parsed.reply.trim().slice(0, 120)
-            : undefined;
+        const aiMeaning =
+          sanitizeDictionaryMeaning(
+            parsed.aiReplyMeaning,
+            lookupLocalWordMeaning(check.normalizedWord) ??
+              `noun — a word linking from "${aiRequiredLetter}"`
+          ) ?? `noun — a word linking from "${aiRequiredLetter}"`;
+        const taunt = sanitizeTaunt(
+          parsed.aiReactionTaunt ?? parsed.reply,
+          buildFallbackTaunt(playerWord, check.normalizedWord)
+        );
 
         return {
+          isValid: true,
+          errorType: 'none',
+          suggestedSpelling: null,
+          feedbackMessage: null,
+          playerWordMeaning: playerMeaning,
+          aiReplyWord: check.normalizedWord,
+          aiReplyEmoji: safeEmoji,
+          aiReplyMeaning: aiMeaning,
+          aiReactionTaunt: taunt,
           accepted: true,
           isValidPlayerWord: true,
           word: check.normalizedWord,
           aiWord: check.normalizedWord,
           emoji: safeEmoji,
-          ...(safeReply ? { reply: safeReply } : {}),
+          reply: taunt,
           nextLetter: getRequiredNextLetter(check.normalizedWord),
           source: 'gemini',
           exhausted: false,
         };
       }
+
+      // Gemini validated player's word, but its AI reply violated constraints -> use clean bank fallback while keeping playerMeaning!
+      const fallbackPick = pickFallbackWord(aiRequiredLetter, usedWords);
+      const fallbackTaunt = sanitizeTaunt(
+        parsed.aiReactionTaunt,
+        buildFallbackTaunt(playerWord, fallbackPick.word)
+      );
+      return {
+        isValid: true,
+        errorType: 'none',
+        suggestedSpelling: null,
+        feedbackMessage: null,
+        playerWordMeaning: playerMeaning,
+        aiReplyWord: fallbackPick.word,
+        aiReplyEmoji: fallbackPick.emoji,
+        aiReplyMeaning: fallbackPick.meaning,
+        aiReactionTaunt: fallbackTaunt,
+        accepted: true,
+        isValidPlayerWord: true,
+        word: fallbackPick.word,
+        aiWord: fallbackPick.word,
+        emoji: fallbackPick.emoji,
+        reply: fallbackTaunt,
+        nextLetter: getRequiredNextLetter(fallbackPick.word),
+        source: 'fallback',
+        exhausted: fallbackPick.exhausted,
+      };
     } catch (err) {
       if (isQuotaOrRateLimitError(err)) {
         quotaTracker.markRateLimited(modelUsed, parseRetryDelayMs(err));
@@ -615,14 +909,88 @@ async function resolveWordChainTurn(
     }
   }
 
-  const fallback = pickFallbackWord(requiredLetter, usedWords);
+  // Fallback path when Gemini is unavailable (e.g. offline/dev without key):
+  // Check local spelling suggestion for likely typos first
+  const localSuggestion = findClosestSpellingSuggestion(
+    playerWord,
+    wildcardActive ? null : playerRequiredLetter
+  );
+  if (localSuggestion && !lookupLocalWordMeaning(playerWord)) {
+    // Only flag as typo offline if input lacks vowels or has strong typo signature (e.g. ELPHANT)
+    const missingVowel = !/[aeiouy]/i.test(playerWord);
+    const obviousDoubleOrDrop =
+      Math.abs(localSuggestion.length - playerWord.length) === 1 &&
+      playerWord.length >= 6 &&
+      localSuggestion.toLowerCase().startsWith(playerWord.slice(0, 2).toLowerCase());
+    if (missingVowel || obviousDoubleOrDrop) {
+      const feedbackMessage = `Spelling mistake! Did you mean ${localSuggestion}?`;
+      const taunt = 'Whoa, watch that spelling—you almost had it!';
+      return {
+        isValid: false,
+        errorType: 'misspelled',
+        suggestedSpelling: localSuggestion,
+        feedbackMessage,
+        playerWordMeaning: null,
+        aiReplyWord: null,
+        aiReplyEmoji: null,
+        aiReplyMeaning: null,
+        aiReactionTaunt: taunt,
+        accepted: false,
+        isValidPlayerWord: false,
+        reason: feedbackMessage,
+        rejectReason: feedbackMessage,
+        reply: taunt,
+        source: 'fallback',
+        exhausted: false,
+      };
+    }
+  }
+
+  if (!/[aeiouy]/i.test(playerWord)) {
+    const feedbackMessage = 'Not a recognized English word';
+    const taunt = 'Even a dictionary is scratching its head at that one!';
+    return {
+      isValid: false,
+      errorType: 'not_a_word',
+      suggestedSpelling: null,
+      feedbackMessage,
+      playerWordMeaning: null,
+      aiReplyWord: null,
+      aiReplyEmoji: null,
+      aiReplyMeaning: null,
+      aiReactionTaunt: taunt,
+      accepted: false,
+      isValidPlayerWord: false,
+      reason: feedbackMessage,
+      rejectReason: feedbackMessage,
+      reply: taunt,
+      source: 'fallback',
+      exhausted: false,
+    };
+  }
+
+  const fallback = pickFallbackWord(aiRequiredLetter, usedWords);
+  const playerMeaning =
+    lookupLocalWordMeaning(playerWord) ??
+    `noun — a ${playerWord.length}-letter English word played in the chain`;
+  const taunt = buildFallbackTaunt(playerWord, fallback.word);
+
   return {
+    isValid: true,
+    errorType: 'none',
+    suggestedSpelling: null,
+    feedbackMessage: null,
+    playerWordMeaning: playerMeaning,
+    aiReplyWord: fallback.word,
+    aiReplyEmoji: fallback.emoji,
+    aiReplyMeaning: fallback.meaning,
+    aiReactionTaunt: taunt,
     accepted: true,
     isValidPlayerWord: true,
     word: fallback.word,
     aiWord: fallback.word,
     emoji: fallback.emoji,
-    reply: `Linking off "${requiredLetter}" with ${fallback.word}!`,
+    reply: taunt,
     nextLetter: getRequiredNextLetter(fallback.word),
     source: 'fallback',
     exhausted: fallback.exhausted,
@@ -632,65 +1000,123 @@ async function resolveWordChainTurn(
 export async function processWordChainPayload(rawBody: unknown): Promise<ApiRouteResult> {
   const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, unknown>;
 
-  const rawRequired =
-    typeof body.requiredLetter === 'string' ? body.requiredLetter.trim().toUpperCase() : '';
-  if (!/^[A-Z]$/.test(rawRequired)) {
-    return {
-      status: 200,
-      body: {
-        accepted: false,
-        isValidPlayerWord: false,
-        reason: 'Missing or invalid starting letter. Please restart the chain.',
-        rejectReason: 'Missing or invalid starting letter. Please restart the chain.',
-      },
-    };
-  }
-
-  const rawPlayerWord = typeof body.playerWord === 'string' ? body.playerWord.trim() : '';
   const rawUsed = Array.isArray(body.usedWords)
     ? body.usedWords
         .filter((w: unknown): w is string => typeof w === 'string' && w.trim().length > 0)
         .slice(-120)
     : [];
 
-  const validation = validatePlayerWord(rawPlayerWord, rawRequired, rawUsed);
-  if (!validation.valid) {
+  // Handle Reroll lifeline request
+  if (body.reroll === true) {
+    const rawRerollLetter =
+      typeof body.rerollStartLetter === 'string'
+        ? body.rerollStartLetter.trim().toUpperCase()
+        : typeof body.requiredLetter === 'string'
+          ? body.requiredLetter.trim().toUpperCase()
+          : '';
+    const safeLetter = /^[A-Z]$/.test(rawRerollLetter) ? rawRerollLetter : 'A';
+    const rerollReply = await resolveWordChainReroll(safeLetter, rawUsed);
     return {
       status: 200,
-      body: {
-        accepted: false,
-        isValidPlayerWord: false,
-        reason: validation.error,
-        rejectReason: validation.error,
-      },
+      body: rerollReply as unknown as Record<string, unknown>,
     };
   }
 
-  if (containsBlockedContent(validation.normalizedWord)) {
-    const reason = 'Please keep words family-friendly and generic.';
+  const wildcardActive = body.wildcardActive === true;
+  const rawRequired =
+    typeof body.requiredLetter === 'string' ? body.requiredLetter.trim().toUpperCase() : '';
+  if (!wildcardActive && !/^[A-Z]$/.test(rawRequired)) {
+    const feedbackMessage = 'Missing or invalid starting letter. Please restart the chain.';
     return {
       status: 200,
       body: {
+        isValid: false,
+        errorType: 'wrong_letter',
+        suggestedSpelling: null,
+        feedbackMessage,
+        playerWordMeaning: null,
+        aiReplyWord: null,
+        aiReplyEmoji: null,
+        aiReplyMeaning: null,
+        aiReactionTaunt: 'Something got scrambled—start a fresh chain!',
         accepted: false,
         isValidPlayerWord: false,
-        reason,
-        rejectReason: reason,
+        reason: feedbackMessage,
+        rejectReason: feedbackMessage,
         source: 'fallback',
         exhausted: false,
       },
     };
   }
 
-  const aiRequiredLetter = getRequiredNextLetter(validation.normalizedWord);
-  const usedWithPlayer = Array.from(new Set([...rawUsed, validation.normalizedWord]));
+  const rawPlayerWord = typeof body.playerWord === 'string' ? body.playerWord.trim() : '';
+  const precheck = classifyLocalWordInput(rawPlayerWord, rawRequired, rawUsed, wildcardActive);
+  if (!precheck.ok) {
+    const taunt =
+      precheck.errorType === 'wrong_letter'
+        ? `Eyes on the target—you needed "${rawRequired}"!`
+        : precheck.errorType === 'already_used'
+          ? 'Recycling old words? Try something fresh!'
+          : 'Not quite a word—give it another shot!';
+    return {
+      status: 200,
+      body: {
+        isValid: false,
+        errorType: precheck.errorType,
+        suggestedSpelling: null,
+        feedbackMessage: precheck.feedbackMessage,
+        playerWordMeaning: null,
+        aiReplyWord: null,
+        aiReplyEmoji: null,
+        aiReplyMeaning: null,
+        aiReactionTaunt: taunt,
+        accepted: false,
+        isValidPlayerWord: false,
+        reason: precheck.feedbackMessage,
+        rejectReason: precheck.feedbackMessage,
+        reply: taunt,
+        source: 'fallback',
+        exhausted: false,
+      },
+    };
+  }
+
+  if (containsBlockedContent(precheck.normalizedWord)) {
+    const feedbackMessage = 'Please keep words family-friendly and generic.';
+    return {
+      status: 200,
+      body: {
+        isValid: false,
+        errorType: 'not_a_word',
+        suggestedSpelling: null,
+        feedbackMessage,
+        playerWordMeaning: null,
+        aiReplyWord: null,
+        aiReplyEmoji: null,
+        aiReplyMeaning: null,
+        aiReactionTaunt: 'Keep it clean and family-friendly in this arena!',
+        accepted: false,
+        isValidPlayerWord: false,
+        reason: feedbackMessage,
+        rejectReason: feedbackMessage,
+        source: 'fallback',
+        exhausted: false,
+      },
+    };
+  }
+
+  const aiRequiredLetter = getRequiredNextLetter(precheck.normalizedWord);
+  const usedWithPlayer = Array.from(new Set([...rawUsed, precheck.normalizedWord]));
   const reply = await resolveWordChainTurn(
-    validation.normalizedWord,
+    precheck.normalizedWord,
+    rawRequired || precheck.normalizedWord.charAt(0).toUpperCase(),
     aiRequiredLetter,
-    usedWithPlayer
+    usedWithPlayer,
+    wildcardActive
   );
   return {
     status: 200,
-    body: reply as Record<string, unknown>,
+    body: reply as unknown as Record<string, unknown>,
   };
 }
 

@@ -79,40 +79,83 @@ export function buildGeminiCraftConfig(
 
 export const WORD_CHAIN_TEMPERATURE = 0.7;
 
-export const WORD_CHAIN_SYSTEM_PROMPT = `You are the referee and opponent for a family-friendly English Word Chain game.
-1. Check whether the player's submitted word is a real, standard English word (not random gibberish or profanity).
-2. If the player's word is NOT a real English word, set "isValidPlayerWord": false and explain briefly in "rejectReason".
-3. If it IS valid, set "isValidPlayerWord": true and reply with ONE real, family-friendly English single word (3 to 14 letters, no spaces) starting with the required letter and not in the used words list.
-4. Provide a matching single Unicode emoji in "emoji" and a brief playful 3-to-8 word remark in "reply".
-Respond ONLY in valid JSON matching the schema.`;
+export const WORD_CHAIN_SYSTEM_PROMPT = `You are the referee and competitive 1v1 rival in a family-friendly English Word Chain battle game.
+Analyze the player's submitted word and respond ONLY in valid JSON matching the exact schema:
+- isValid: boolean (true ONLY if the word is a real, standard, family-friendly English single word matching all active rules).
+- errorType: "none" | "misspelled" | "wrong_letter" | "already_used" | "not_a_word".
+- suggestedSpelling: string or null. If errorType is "misspelled", provide the closest real English word in UPPERCASE (e.g., "ELEPHANT" for "ELPHANT"). Otherwise null.
+- feedbackMessage: string or null. Null if isValid is true. If misspelled, write "Spelling mistake! Did you mean [SUGGESTION]?". Otherwise write the exact short reason (e.g., "Must start with 'M'", "Already used in this chain!", or "Not a recognized English word").
+- playerWordMeaning: string or null. If isValid is false, MUST be null. If isValid is true, provide a concise 1-line dictionary meaning with part of speech in the format "part of speech — short definition" (e.g., "noun — a transparent glass block that splits light").
+- aiReplyWord: string or null. If isValid is false, MUST be null. If isValid is true, pick ONE valid, family-friendly, unrepeated English single word (3-14 letters, no spaces) starting with the player's last letter.
+- aiReplyEmoji: string or null. Single matching Unicode emoji for aiReplyWord (null if isValid is false).
+- aiReplyMeaning: string or null. Concise 1-line dictionary meaning with part of speech for aiReplyWord in the format "part of speech — short definition" (null if isValid is false).
+- aiReactionTaunt: short, punchy 1-sentence competitive reaction (under 14 words). Be impressed by 8+ letter words, rattled by trap endings (Q/Z/X/J/K/V), teasing on spelling mistakes, or smug when forcing a tricky letter!
+Rules:
+1. If wildcardActive is true, SKIP the starting-letter check for the player's word.
+2. If reroll is true, skip validating the player word, set isValid: true, errorType: "none", suggestedSpelling: null, feedbackMessage: null, playerWordMeaning: null, and return a brand-new unrepeated aiReplyWord starting with the requested letter, plus aiReplyEmoji, aiReplyMeaning, and a playful aiReactionTaunt.
+3. Keep all words and taunts strictly family-friendly.
+4. Exact-match duplicate checking against the active match chain is ALREADY enforced before calling you. NEVER return errorType "already_used" unless the player's exact case-insensitive word literally appears in the provided active chain list (never match substrings or unrelated words).`;
 
 export const GEMINI_WORD_CHAIN_SYSTEM_PROMPT = WORD_CHAIN_SYSTEM_PROMPT;
 
 export const GEMINI_WORD_CHAIN_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
   properties: {
-    isValidPlayerWord: {
+    isValid: {
       type: Type.BOOLEAN,
-      description: 'True if the player word is a real, family-friendly English word; false if gibberish or invalid.',
+      description: 'True if the submitted player word is a real, valid, unrepeated English word.',
     },
-    rejectReason: {
+    errorType: {
       type: Type.STRING,
-      description: 'Short explanation when isValidPlayerWord is false.',
+      enum: ['none', 'misspelled', 'wrong_letter', 'already_used', 'not_a_word'],
+      description: 'Exact classification of the validation result.',
     },
-    aiWord: {
+    suggestedSpelling: {
       type: Type.STRING,
-      description: 'Single English word (no spaces) starting with the required letter.',
+      nullable: true,
+      description: 'Suggested correct spelling when errorType is misspelled; otherwise null.',
     },
-    emoji: {
+    feedbackMessage: {
       type: Type.STRING,
-      description: 'A single Unicode emoji matching aiWord.',
+      nullable: true,
+      description: 'Clear player-facing error feedback when isValid is false; otherwise null.',
     },
-    reply: {
+    playerWordMeaning: {
       type: Type.STRING,
-      description: 'Short, family-friendly 3 to 8 word quip about the move.',
+      nullable: true,
+      description: 'Concise 1-line part of speech and definition for the player word, or null if invalid.',
+    },
+    aiReplyWord: {
+      type: Type.STRING,
+      nullable: true,
+      description: 'Valid unrepeated English single word starting with the player word last letter, or null if invalid.',
+    },
+    aiReplyEmoji: {
+      type: Type.STRING,
+      nullable: true,
+      description: 'Single Unicode emoji matching aiReplyWord, or null if invalid.',
+    },
+    aiReplyMeaning: {
+      type: Type.STRING,
+      nullable: true,
+      description: 'Concise 1-line part of speech and definition for aiReplyWord, or null if invalid.',
+    },
+    aiReactionTaunt: {
+      type: Type.STRING,
+      description: 'Short 1-sentence competitive AI reaction to the move.',
     },
   },
-  required: ['isValidPlayerWord'],
+  required: [
+    'isValid',
+    'errorType',
+    'suggestedSpelling',
+    'feedbackMessage',
+    'playerWordMeaning',
+    'aiReplyWord',
+    'aiReplyEmoji',
+    'aiReplyMeaning',
+    'aiReactionTaunt',
+  ],
 };
 
 export function buildGeminiWordChainConfig(

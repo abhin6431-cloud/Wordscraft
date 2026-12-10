@@ -2,16 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   appendWordChainTurn,
+  calculateAiCounterDamage,
+  calculatePlayerDamage,
+  classifyLocalWordInput,
   createInitialWordChainState,
   FALLBACK_WORD_BANK,
+  findClosestSpellingSuggestion,
   flagAiWordTurn,
+  getDisplayedChainWords,
+  getMistakeHpPenalty,
   getRequiredNextLetter,
+  getTurnDurationSeconds,
   getUsedWordsFromState,
+  isExactWordInChain,
+  isTrapEndingLetter,
+  lookupLocalWordMeaning,
   normalizeSingleWord,
   parseWordChainJson,
   pickFallbackWord,
+  replaceLatestAiTurnWord,
+  resetChainAfterTimeout,
   rollbackOptimisticPlayerTurn,
   skipWordChainLetter,
+  STARTER_CHAIN_WORDS,
   validatePlayerWord,
 } from './wordChain';
 
@@ -301,4 +314,163 @@ test('skipWordChainLetter switches to a fresh required letter while preserving p
   assert.equal(skipped.turns[3].id, 'skip-4');
   assert.equal(skipped.requiredLetter, getRequiredNextLetter(skipped.turns[3].word));
 });
+
+test('all 156 FALLBACK_WORD_BANK entries and STARTER_CHAIN_WORDS include 1-line dictionary meanings', () => {
+  for (const [letter, bucket] of Object.entries(FALLBACK_WORD_BANK)) {
+    for (const entry of bucket) {
+      assert.ok(
+        typeof entry.meaning === 'string' && entry.meaning.includes('—'),
+        `Missing part-of-speech meaning for ${letter}:${entry.word}`
+      );
+      assert.equal(lookupLocalWordMeaning(entry.word), entry.meaning);
+    }
+  }
+  for (const starter of STARTER_CHAIN_WORDS) {
+    assert.ok(
+      typeof starter.meaning === 'string' && starter.meaning.includes('—'),
+      `Missing meaning for starter ${starter.word}`
+    );
+  }
+});
+
+test('calculatePlayerDamage handles standard, trap-letter critical hit, Fever 2x, and combined crit+Fever damage', () => {
+  // Normal 6-letter word: 6 * 2 = 12 DMG
+  const normal = calculatePlayerDamage('Planet', false);
+  assert.equal(normal.baseDamage, 12);
+  assert.equal(normal.isCrit, false);
+  assert.equal(normal.critBonus, 0);
+  assert.equal(normal.totalDamage, 12);
+
+  // Trap ending letter ('X'): 6 * 2 + 10 = 22 DMG
+  assert.equal(isTrapEndingLetter('Vortex'), true);
+  assert.equal(isTrapEndingLetter('Quark'), true);
+  assert.equal(isTrapEndingLetter('Quartz'), true);
+  assert.equal(isTrapEndingLetter('Planet'), false);
+
+  const crit = calculatePlayerDamage('Vortex', false);
+  assert.equal(crit.baseDamage, 12);
+  assert.equal(crit.isCrit, true);
+  assert.equal(crit.critBonus, 10);
+  assert.equal(crit.totalDamage, 22);
+
+  // Fever 2x on normal word: 12 * 2 = 24 DMG
+  const fever = calculatePlayerDamage('Planet', true);
+  assert.equal(fever.feverMultiplier, 2);
+  assert.equal(fever.totalDamage, 24);
+
+  // Crit + Fever: (12 + 10) * 2 = 44 DMG
+  const critFever = calculatePlayerDamage('Vortex', true);
+  assert.equal(critFever.totalDamage, 44);
+
+  // AI counter-damage: 1 DMG per letter
+  assert.equal(calculateAiCounterDamage('Telescope'), 9);
+});
+
+test('getTurnDurationSeconds escalates down by 0.5s every 5 turns with a 5s floor', () => {
+  assert.equal(getTurnDurationSeconds(0), 15);
+  assert.equal(getTurnDurationSeconds(4), 15);
+  assert.equal(getTurnDurationSeconds(5), 14.5);
+  assert.equal(getTurnDurationSeconds(10), 14);
+  assert.equal(getTurnDurationSeconds(50), 10);
+  assert.equal(getTurnDurationSeconds(100), 5);
+  assert.equal(getTurnDurationSeconds(200), 5);
+});
+
+test('getMistakeHpPenalty and classifyLocalWordInput enforce penalties and Wildcard bypass', () => {
+  assert.equal(getMistakeHpPenalty('misspelled'), 5);
+  assert.equal(getMistakeHpPenalty('wrong_letter'), 10);
+  assert.equal(getMistakeHpPenalty('already_used'), 10);
+  assert.equal(getMistakeHpPenalty('not_a_word'), 10);
+  assert.equal(getMistakeHpPenalty('none'), 0);
+
+  const wrong = classifyLocalWordInput('Tiger', 'M', ['Ember'], false);
+  assert.equal(wrong.ok, false);
+  if (!wrong.ok) {
+    assert.equal(wrong.errorType, 'wrong_letter');
+    assert.equal(wrong.feedbackMessage, "Must start with 'M'");
+    assert.equal(wrong.hpPenalty, 10);
+  }
+
+  // Wildcard lets any starting letter pass
+  const wild = classifyLocalWordInput('Tiger', 'M', ['Ember'], true);
+  assert.deepEqual(wild, { ok: true, normalizedWord: 'Tiger' });
+
+  // Duplicate still rejected even with Wildcard
+  const dup = classifyLocalWordInput('Ember', 'M', ['Ember'], true);
+  assert.equal(dup.ok, false);
+  if (!dup.ok) {
+    assert.equal(dup.errorType, 'already_used');
+    assert.equal(dup.hpPenalty, 10);
+  }
+
+  // Close spelling typo reaches Gemini without being blocked locally
+  const typo = classifyLocalWordInput('ELPHANT', 'E', [], false);
+  assert.deepEqual(typo, { ok: true, normalizedWord: 'Elphant' });
+  assert.equal(findClosestSpellingSuggestion('ELPHANT', 'E'), 'ELEPHANT');
+});
+
+test('replaceLatestAiTurnWord resets retiredWords on starter reroll and resetChainAfterTimeout starts fresh', () => {
+  const s0 = createInitialWordChainState(
+    { word: 'Prism', emoji: '🌈', meaning: 'noun — a glass block that splits light' },
+    1000,
+    'starter-1'
+  );
+  const rerolled = replaceLatestAiTurnWord(s0, {
+    word: 'Planet',
+    emoji: '🪐',
+    meaning: 'noun — a celestial body orbiting a star',
+    source: 'fallback',
+  });
+  assert.equal(rerolled.turns[0].word, 'Planet');
+  assert.equal(rerolled.turns[0].meaning, 'noun — a celestial body orbiting a star');
+  assert.equal(rerolled.requiredLetter, 'T');
+  assert.deepEqual(getDisplayedChainWords(rerolled), ['Planet']);
+  assert.deepEqual(rerolled.retiredWords, []);
+
+  const reset = resetChainAfterTimeout(rerolled, 'timeout-2', 2000);
+  assert.equal(reset.turns.length, 1);
+  assert.equal(reset.playerScore, 0);
+  assert.notEqual(reset.requiredLetter, 'T');
+  assert.ok(reset.turns[0].meaning && reset.turns[0].meaning.includes('—'));
+});
+
+test('exact-match active chain validation accepts "numb" after "Ocean" and never false-positives on substrings or retired words', () => {
+  const s0 = createInitialWordChainState(
+    { word: 'Ocean', emoji: '🌊', meaning: 'noun — a vast expanse of salt water' },
+    1000,
+    'starter-ocean'
+  );
+  assert.deepEqual(getDisplayedChainWords(s0), ['Ocean']);
+  assert.equal(isExactWordInChain('numb', getDisplayedChainWords(s0)), false);
+  assert.equal(isExactWordInChain('oceanic', getDisplayedChainWords(s0)), false);
+  assert.equal(isExactWordInChain('cea', getDisplayedChainWords(s0)), false);
+  assert.equal(isExactWordInChain('  OCEAN  ', getDisplayedChainWords(s0)), true);
+
+  // Submitting "numb" after "Ocean" must pass cleanly
+  const checkNumb = classifyLocalWordInput('numb', s0.requiredLetter, getDisplayedChainWords(s0), false);
+  assert.deepEqual(checkNumb, { ok: true, normalizedWord: 'Numb' });
+
+  // Submitting "Ocean" again with extra spaces / lowercase must be rejected as exact duplicate
+  const checkOceanDup = classifyLocalWordInput(
+    '  ocean ',
+    s0.requiredLetter,
+    getDisplayedChainWords(s0),
+    true
+  );
+  assert.equal(checkOceanDup.ok, false);
+  if (!checkOceanDup.ok) {
+    assert.equal(checkOceanDup.errorType, 'already_used');
+    assert.equal(checkOceanDup.feedbackMessage, 'Already used in this chain!');
+  }
+
+  // Words only in retiredWords (not visibly displayed) must NOT trigger duplicate on displayed chain
+  const withRetired = { ...s0, retiredWords: ['Numb'] };
+  assert.deepEqual(getDisplayedChainWords(withRetired), ['Ocean']);
+  assert.deepEqual(
+    classifyLocalWordInput('numb', withRetired.requiredLetter, getDisplayedChainWords(withRetired), false),
+    { ok: true, normalizedWord: 'Numb' }
+  );
+});
+
+
 
