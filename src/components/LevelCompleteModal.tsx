@@ -1,5 +1,5 @@
 import { type FC } from 'react';
-import { ArrowRight, Layers, RotateCcw, Sparkles, Star, Trophy, X } from 'lucide-react';
+import { ArrowRight, Crown, Infinity as InfinityIcon, Layers, RotateCcw, Sparkles, Star, Trophy, X } from 'lucide-react';
 import type { GameLevel } from '../data/levels';
 import { STARTER_PACKS, type StarterPackId } from '../game/craftEngine';
 
@@ -9,6 +9,10 @@ interface LevelCompleteModalProps {
   moves: number;
   starsEarned: 1 | 2 | 3;
   isModeMastered: boolean;
+  justUnlockedInfiniteMastery?: boolean;
+  isInfiniteMastery?: boolean;
+  isMasteryChallenge?: boolean;
+  bonusPointsEarned?: number;
   onNextLevel: () => void;
   onReplayLevel: () => void;
   onOpenAllLevels: () => void;
@@ -21,12 +25,18 @@ export const LevelCompleteModal: FC<LevelCompleteModalProps> = ({
   moves,
   starsEarned,
   isModeMastered,
+  justUnlockedInfiniteMastery = false,
+  isInfiniteMastery = false,
+  isMasteryChallenge = false,
+  bonusPointsEarned = 0,
   onNextLevel,
   onReplayLevel,
   onOpenAllLevels,
   onExitToFreePlay,
 }) => {
   const packLabel = STARTER_PACKS[packId]?.label ?? 'Workshop';
+  const showInfiniteUnlock = isModeMastered || justUnlockedInfiniteMastery;
+  const hitPar = moves <= level.parMoves;
 
   return (
     <div
@@ -38,26 +48,61 @@ export const LevelCompleteModal: FC<LevelCompleteModalProps> = ({
     >
       <div className="w-full max-w-sm rounded-xl bg-[#181F2C] border border-[#F4EFE6]/15 p-5 sm:p-6 shadow-[0_24px_60px_rgba(0,0,0,0.65)]">
         <div className="flex items-start justify-between gap-3 mb-4">
-          <div>
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#FBBF24]">
-              {isModeMastered ? (
-                <Trophy className="w-3.5 h-3.5" />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#FBBF24]">
+              {showInfiniteUnlock ? (
+                <Trophy className="w-3.5 h-3.5 shrink-0" />
+              ) : isMasteryChallenge ? (
+                <Crown className="w-3.5 h-3.5 shrink-0 text-[#FBBF24]" />
+              ) : isInfiniteMastery ? (
+                <InfinityIcon className="w-3.5 h-3.5 shrink-0 text-[#14B8A6]" />
               ) : (
-                <Sparkles className="w-3.5 h-3.5" />
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
               )}
               <span>
                 Level {level.id} · {packLabel}
               </span>
             </div>
+
+            {isInfiniteMastery && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                <span
+                  data-testid="level-complete-infinite-badge"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#12332D] border border-[#14B8A6]/45 text-[11px] font-semibold text-[#99F6E4]"
+                >
+                  <InfinityIcon className="w-3 h-3" />
+                  <span>Infinite Mastery</span>
+                </span>
+                {isMasteryChallenge && (
+                  <span
+                    data-testid="level-complete-mastery-badge"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2A2210] border border-[#FBBF24]/50 text-[11px] font-semibold text-[#FBBF24]"
+                  >
+                    <Crown className="w-3 h-3" />
+                    <span>Mastery Challenge</span>
+                  </span>
+                )}
+              </div>
+            )}
+
             <h2
               id="level-complete-title"
-              className="mt-1 font-display text-2xl font-bold text-[#F4EFE6]"
+              className="mt-1.5 font-display text-2xl font-bold text-[#F4EFE6]"
             >
-              {isModeMastered ? 'Mode Mastered!' : 'Level Complete!'}
+              {showInfiniteUnlock
+                ? 'Infinite Mastery Unlocked!'
+                : isMasteryChallenge
+                  ? 'Challenge Mastered!'
+                  : 'Level Complete!'}
             </h2>
-            {isModeMastered && (
-              <p className="mt-1 text-xs text-[#CBD5E1]">
-                You completed all 100 levels of {packLabel}.
+
+            {showInfiniteUnlock && (
+              <p
+                data-testid="infinite-mastery-unlocked-banner"
+                className="mt-1.5 text-xs text-[#CBD5E1] leading-relaxed"
+              >
+                You conquered all 100 handcrafted levels of {packLabel}. Endless offline procedural
+                puzzles with isolated benches and Mastery Challenges are now open!
               </p>
             )}
           </div>
@@ -98,7 +143,7 @@ export const LevelCompleteModal: FC<LevelCompleteModalProps> = ({
             ))}
           </div>
 
-          <div className="mt-3 flex items-center justify-center gap-4 text-xs text-[#94A3B8]">
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-[#94A3B8]">
             <span>
               Moves:{' '}
               <strong data-testid="level-complete-moves" className="font-mono-tabular text-[#F4EFE6]">
@@ -110,22 +155,35 @@ export const LevelCompleteModal: FC<LevelCompleteModalProps> = ({
             </span>
             <span>
               Par:{' '}
-              <strong className="font-mono-tabular text-[#14B8A6]">{level.parMoves}</strong>
+              <strong className="font-mono-tabular text-[#14B8A6]">
+                {level.parMoves} {level.parMoves === 1 ? 'merge' : 'merges'}
+              </strong>
             </span>
+            {isInfiniteMastery && bonusPointsEarned > 0 && (
+              <>
+                <span aria-hidden="true" className="opacity-40">
+                  ·
+                </span>
+                <span data-testid="level-complete-bonus-points" className="font-mono-tabular font-semibold text-[#FBBF24]">
+                  +{bonusPointsEarned} pts{hitPar ? ' (Par Bonus!)' : ''}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
         {/* Action Buttons */}
         <div className="flex flex-col gap-2.5">
-          {isModeMastered ? (
+          {showInfiniteUnlock ? (
             <button
               type="button"
-              data-testid="mode-mastered-btn"
-              onClick={onExitToFreePlay}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#E07A38] hover:bg-[#EA8A4B] text-[#111620] font-display font-bold text-sm transition-colors cursor-pointer"
+              data-testid="enter-infinite-mastery-btn"
+              onClick={onNextLevel}
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#14B8A6] hover:bg-[#2DD4BF] text-[#081214] font-display font-bold text-sm transition-colors cursor-pointer shadow-[0_6px_20px_rgba(20,184,166,0.3)]"
             >
-              <Trophy className="w-4 h-4" />
-              <span>Back to Free Play</span>
+              <InfinityIcon className="w-4 h-4" />
+              <span>Enter Level 101 · Infinite Mastery</span>
+              <ArrowRight className="w-4 h-4" />
             </button>
           ) : (
             <button

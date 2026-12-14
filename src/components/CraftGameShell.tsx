@@ -12,13 +12,16 @@ import {
   AlertCircle,
   BookOpen,
   Calendar,
+  Crown,
   Eraser,
   Flag,
   HelpCircle,
+  Infinity as InfinityIcon,
   Layers,
   Lightbulb,
   Link2,
   Pause,
+  RotateCcw,
   Search,
   Shuffle,
   Sparkles,
@@ -28,7 +31,6 @@ import {
   X,
 } from 'lucide-react';
 import { getLevelById, type GameLevel } from '../data/levels';
-import { adMobService, type AdConsentMode } from '../game/adMobService';
 import { craftAudio } from '../game/craftAudio';
 import {
   clampBoardCoordinates,
@@ -61,7 +63,10 @@ import {
   type DailyChallengeProgress,
 } from '../game/dailyChallenge';
 import {
+  clearAllLevelProgressStorage,
+  createInitialAllLevelProgress,
   doesWordMatchLevelTarget,
+  isInfiniteMasteryLevel,
   isLevelUnlocked,
   loadAllLevelProgress,
   recordLevelCompletion,
@@ -69,6 +74,18 @@ import {
   type AllModesLevelProgress,
 } from '../game/levelProgress';
 import {
+  clearActiveInfiniteSession,
+  clearAllInfiniteLevelStorage,
+  loadActiveInfiniteSession,
+  loadOrGenerateInfiniteLevel,
+  resetInfiniteLevelBench,
+  resolveInfiniteLevelMerge,
+  saveActiveInfiniteSession,
+  saveInfiniteLevelState,
+  type InfiniteLevelState,
+} from '../utils/infiniteLevelGenerator';
+import {
+  COMBINATION_CACHE_STORAGE_KEY,
   resolveLocalCombination,
   saveLocalCachedCombination,
 } from '../game/localRecipeCache';
@@ -81,15 +98,13 @@ import {
   markTutorialSeen,
 } from '../game/spotlightTutorial';
 import { loadBestWordChainStreak } from '../game/wordChain';
-import { AdMobBanner } from './AdMobBanner';
-import { AdMobOverlayModal } from './AdMobOverlayModal';
 import { CompendiumModal } from './CompendiumModal';
 import { CraftPauseModal } from './CraftPauseModal';
 import { CraftTitleOverlay, type TitleSectionId } from './CraftTitleOverlay';
 import { DailyChallengeModal } from './DailyChallengeModal';
 import { LevelCompleteModal } from './LevelCompleteModal';
 import { LevelsModal } from './LevelsModal';
-import { PrivacyPolicyView } from './PrivacyPolicyView';
+import { PrivacyPolicyModal } from './PrivacyPolicy';
 import { ReportElementModal } from './ReportElementModal';
 import { SpotlightTutorial } from './SpotlightTutorial';
 import { WordChainModal } from './WordChainModal';
@@ -112,6 +127,10 @@ interface LevelCompletionSummary {
   moves: number;
   starsEarned: 1 | 2 | 3;
   isModeMastered: boolean;
+  justUnlockedInfiniteMastery?: boolean;
+  isInfiniteMastery?: boolean;
+  isMasteryChallenge?: boolean;
+  bonusPointsEarned?: number;
 }
 
 interface ReportTarget {
@@ -120,21 +139,68 @@ interface ReportTarget {
   emoji: string;
 }
 
-export const CraftGameShell: FC = () => {
-  const [phase, setPhase] = useState<ShellPhase>(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('mode') === 'word-chain') {
-        return 'word-chain';
-      }
-      if (params.get('autostart') === '1') {
-        return 'playing';
-      }
-    }
-    return 'title';
-  });
+interface InitialShellBoot {
+  phase: ShellPhase;
+  workshop: WorkshopState;
+  levelProgress: AllModesLevelProgress;
+  activeLevelId: number | null;
+  activeInfiniteLevel: InfiniteLevelState | null;
+}
 
-  const [workshop, setWorkshop] = useState<WorkshopState>(() => loadWorkshopState());
+function buildInitialShellBoot(): InitialShellBoot {
+  const initialLevelProgress = loadAllLevelProgress();
+  let initialWorkshop = loadWorkshopState();
+  let initialPhase: ShellPhase = 'title';
+  let initialActiveLevelId: number | null = null;
+  let initialInfiniteLevel: InfiniteLevelState | null = null;
+
+  const isWordChainUrl =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('mode') === 'word-chain';
+  const isAutostartUrl =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('autostart') === '1';
+
+  if (isWordChainUrl) {
+    initialPhase = 'word-chain';
+  } else {
+    const savedSession = loadActiveInfiniteSession();
+    if (
+      savedSession &&
+      isLevelUnlocked(initialLevelProgress[savedSession.mode], savedSession.levelNumber)
+    ) {
+      initialWorkshop = loadPackWorkshopState(savedSession.mode);
+      initialInfiniteLevel = loadOrGenerateInfiniteLevel(
+        savedSession.mode,
+        savedSession.levelNumber,
+        initialWorkshop.elements.map((el) => el.id)
+      );
+      initialActiveLevelId = savedSession.levelNumber;
+      initialPhase = 'playing';
+    } else if (isAutostartUrl) {
+      initialPhase = 'playing';
+    }
+  }
+
+  return {
+    phase: initialPhase,
+    workshop: initialWorkshop,
+    levelProgress: initialLevelProgress,
+    activeLevelId: initialActiveLevelId,
+    activeInfiniteLevel: initialInfiniteLevel,
+  };
+}
+
+export const CraftGameShell: FC = () => {
+  const initialBootRef = useRef<InitialShellBoot | null>(null);
+  if (initialBootRef.current === null) {
+    initialBootRef.current = buildInitialShellBoot();
+  }
+  const initialBoot = initialBootRef.current;
+
+  const [phase, setPhase] = useState<ShellPhase>(initialBoot.phase);
+
+  const [workshop, setWorkshop] = useState<WorkshopState>(initialBoot.workshop);
   const workshopRef = useRef<WorkshopState>(workshop);
   workshopRef.current = workshop;
 
@@ -151,30 +217,59 @@ export const CraftGameShell: FC = () => {
   );
   const prevSolvedAtRef = useRef<number | null>(dailyProgress.solvedAt);
 
-  const [levelProgress, setLevelProgress] = useState<AllModesLevelProgress>(() =>
-    loadAllLevelProgress()
+  const [levelProgress, setLevelProgress] = useState<AllModesLevelProgress>(
+    initialBoot.levelProgress
   );
   const levelProgressRef = useRef<AllModesLevelProgress>(levelProgress);
   levelProgressRef.current = levelProgress;
 
   const [levelsModalOpen, setLevelsModalOpen] = useState(false);
-  const [activeLevelId, setActiveLevelId] = useState<number | null>(null);
-  const [levelMoves, setLevelMoves] = useState(0);
-  const levelMovesRef = useRef(0);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
+  const [activeLevelId, setActiveLevelId] = useState<number | null>(initialBoot.activeLevelId);
+  const [activeInfiniteLevel, setActiveInfiniteLevel] = useState<InfiniteLevelState | null>(
+    initialBoot.activeInfiniteLevel
+  );
+  const activeInfiniteLevelRef = useRef<InfiniteLevelState | null>(activeInfiniteLevel);
+  activeInfiniteLevelRef.current = activeInfiniteLevel;
+
+  const [levelMoves, setLevelMoves] = useState(initialBoot.activeInfiniteLevel?.moves ?? 0);
+  const levelMovesRef = useRef(initialBoot.activeInfiniteLevel?.moves ?? 0);
   const [levelHintVisible, setLevelHintVisible] = useState(false);
   const [levelCompletionSummary, setLevelCompletionSummary] =
     useState<LevelCompletionSummary | null>(null);
   const levelCompletionSummaryRef = useRef<LevelCompletionSummary | null>(null);
   levelCompletionSummaryRef.current = levelCompletionSummary;
 
-  const activeLevel = useMemo(
-    () => (activeLevelId !== null ? getLevelById(activePackId, activeLevelId) : null),
-    [activeLevelId, activePackId]
-  );
+  const activeLevel = useMemo<GameLevel | null>(() => {
+    if (activeInfiniteLevel) {
+      return {
+        id: activeInfiniteLevel.levelNumber,
+        targetName: activeInfiniteLevel.targetWord,
+        targetEmoji: activeInfiniteLevel.targetEmoji,
+        hint: activeInfiniteLevel.hint,
+        parMoves: activeInfiniteLevel.parMoves,
+      };
+    }
+    return activeLevelId !== null ? getLevelById(activePackId, activeLevelId) : null;
+  }, [activeInfiniteLevel, activeLevelId, activePackId]);
   const activeLevelRef = useRef<GameLevel | null>(activeLevel);
   activeLevelRef.current = activeLevel;
 
   const currentModeLevelProgress = levelProgress[activePackId];
+
+  const updateActiveInfiniteLevel = useCallback(
+    (updater: (prev: InfiniteLevelState) => InfiniteLevelState) => {
+      setActiveInfiniteLevel((prev) => {
+        if (!prev) return prev;
+        const next = updater(prev);
+        activeInfiniteLevelRef.current = next;
+        saveInfiniteLevelState(next);
+        return next;
+      });
+    },
+    []
+  );
 
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [selectedDockElement, setSelectedDockElement] = useState<CraftElement | null>(null);
@@ -185,7 +280,6 @@ export const CraftGameShell: FC = () => {
   const [compendiumOpen, setCompendiumOpen] = useState(false);
   const [dailyModalOpen, setDailyModalOpen] = useState(false);
   const [wordChainOpen, setWordChainOpen] = useState(false);
-  const [privacyPolicyOpen, setPrivacyPolicyOpen] = useState(false);
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const [homeTutorialOpen, setHomeTutorialOpen] = useState<boolean>(
     () => phase === 'title' && !hasSeenTutorial('home')
@@ -239,7 +333,6 @@ export const CraftGameShell: FC = () => {
   const [feedback, setFeedback] = useState<DiscoveryFeedback | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(() => isDeviceOnline());
-  const [adConsent, setAdConsent] = useState<AdConsentMode>(() => adMobService.getConsent());
 
   const boardRef = useRef<HTMLDivElement | null>(null);
   const nextInstanceCounter = useRef(1);
@@ -263,16 +356,10 @@ export const CraftGameShell: FC = () => {
   }, []);
 
   useEffect(() => {
-    void adMobService.initialize();
     return () => {
       abortInFlightCombines();
     };
   }, [abortInFlightCombines]);
-
-  const handleChangeAdConsent = useCallback((mode: AdConsentMode) => {
-    adMobService.setConsent(mode);
-    setAdConsent(mode);
-  }, []);
 
   useEffect(() => {
     document.body.dataset.state = phase;
@@ -361,9 +448,19 @@ export const CraftGameShell: FC = () => {
     [visibleElements]
   );
 
+  const activeBoardTokens = activeInfiniteLevel
+    ? activeInfiniteLevel.benchTokens
+    : workshop.boardTokens;
+
+  const dockSourceElements = activeInfiniteLevel
+    ? activeInfiniteLevel.benchElements
+    : workshop.elements;
+
+  const dockHiddenIds = activeInfiniteLevel ? [] : hiddenElementIds;
+
   const filteredElements = useMemo(
-    () => filterDiscoveredElements(workshop.elements, searchQuery, filterMode, hiddenElementIds),
-    [workshop.elements, searchQuery, filterMode, hiddenElementIds]
+    () => filterDiscoveredElements(dockSourceElements, searchQuery, filterMode, dockHiddenIds),
+    [dockSourceElements, searchQuery, filterMode, dockHiddenIds]
   );
 
   const createInstanceId = useCallback(() => {
@@ -423,7 +520,9 @@ export const CraftGameShell: FC = () => {
   const recordActiveLevelCraft = useCallback(
     (craftedName: string, packId: StarterPackId) => {
       const currentLevel = activeLevelRef.current;
-      if (!currentLevel || levelCompletionSummaryRef.current !== null) return;
+      if (!currentLevel || activeInfiniteLevelRef.current !== null || levelCompletionSummaryRef.current !== null) {
+        return;
+      }
 
       const nextMoves = levelMovesRef.current + 1;
       levelMovesRef.current = nextMoves;
@@ -442,6 +541,10 @@ export const CraftGameShell: FC = () => {
           moves: nextMoves,
           starsEarned: completion.starsEarned,
           isModeMastered: currentLevel.id === 100,
+          justUnlockedInfiniteMastery: completion.justUnlockedInfiniteMastery,
+          isInfiniteMastery: false,
+          isMasteryChallenge: false,
+          bonusPointsEarned: 0,
         });
       }
     },
@@ -449,22 +552,70 @@ export const CraftGameShell: FC = () => {
   );
 
   const handleStartLevel = useCallback(
-    (levelId: number) => {
+    (levelId: number, forceFreshBench = false) => {
       const modeProgress = levelProgressRef.current[activePackId];
       if (!isLevelUnlocked(modeProgress, levelId)) return;
-      levelMovesRef.current = 0;
-      setActiveLevelId(levelId);
-      setLevelMoves(0);
+
+      dragRef.current = null;
+      setSelectedTokenId(null);
+      setSelectedDockElement(null);
+      setHoverTargetId(null);
       setLevelHintVisible(false);
       setLevelCompletionSummary(null);
       setLevelsModalOpen(false);
       setDailyModalOpen(false);
       setErrorBanner(null);
+
+      if (isInfiniteMasteryLevel(levelId)) {
+        const globalDiscoveredIds = workshopRef.current.elements.map((el) => el.id);
+        let nextInfinite = loadOrGenerateInfiniteLevel(
+          activePackId,
+          levelId,
+          globalDiscoveredIds
+        );
+        if (forceFreshBench) {
+          nextInfinite = resetInfiniteLevelBench(nextInfinite);
+          saveInfiniteLevelState(nextInfinite);
+        }
+        activeInfiniteLevelRef.current = nextInfinite;
+        setActiveInfiniteLevel(nextInfinite);
+        setActiveLevelId(levelId);
+        levelMovesRef.current = nextInfinite.moves;
+        setLevelMoves(nextInfinite.moves);
+        saveActiveInfiniteSession({ mode: activePackId, levelNumber: levelId });
+        return;
+      }
+
+      activeInfiniteLevelRef.current = null;
+      setActiveInfiniteLevel(null);
+      clearActiveInfiniteSession();
+      levelMovesRef.current = 0;
+      setActiveLevelId(levelId);
+      setLevelMoves(0);
     },
     [activePackId]
   );
 
+  const handleResetInfiniteBench = useCallback(() => {
+    const current = activeInfiniteLevelRef.current;
+    if (!current) return;
+    dragRef.current = null;
+    setSelectedTokenId(null);
+    setSelectedDockElement(null);
+    setHoverTargetId(null);
+    setErrorBanner(null);
+    const reset = resetInfiniteLevelBench(current);
+    activeInfiniteLevelRef.current = reset;
+    setActiveInfiniteLevel(reset);
+    saveInfiniteLevelState(reset);
+    levelMovesRef.current = 0;
+    setLevelMoves(0);
+  }, []);
+
   const handleExitLevel = useCallback(() => {
+    activeInfiniteLevelRef.current = null;
+    setActiveInfiniteLevel(null);
+    clearActiveInfiniteSession();
     levelMovesRef.current = 0;
     setActiveLevelId(null);
     setLevelMoves(0);
@@ -493,6 +644,141 @@ export const CraftGameShell: FC = () => {
       setSelectedDockElement(null);
       setHoverTargetId(null);
       setErrorBanner(null);
+
+      // 0. Infinite Mastery (Levels 101+): 100% client-side offline resolution on isolated temporary bench (ZERO network requests)
+      const currentInfinite = activeInfiniteLevelRef.current;
+      if (currentInfinite) {
+        const merged = resolveInfiniteLevelMerge(currentInfinite.mode, firstName, secondName);
+        if (!merged) {
+          craftAudio.playError();
+          setErrorBanner(
+            `No recipe for ${firstName} + ${secondName} in this puzzle—try another combination.`
+          );
+          return;
+        }
+
+        const globalSnapshot = workshopRef.current;
+        const wasKnownGlobally = globalSnapshot.elements.some((el) => el.id === merged.id);
+        const nextMoves = currentInfinite.moves + 1;
+        levelMovesRef.current = nextMoves;
+        setLevelMoves(nextMoves);
+
+        const nowMs = Date.now();
+        updateActiveInfiniteLevel((prev) => {
+          const alreadyOnBench = prev.benchElements.some((el) => el.id === merged.id);
+          const nextBenchElements = alreadyOnBench
+            ? prev.benchElements
+            : [
+                ...prev.benchElements,
+                {
+                  id: merged.id,
+                  name: merged.name,
+                  emoji: merged.emoji,
+                  category: merged.category,
+                  lore: merged.meaning,
+                  isFirstDiscovery: false,
+                  discoveredAt: nowMs,
+                },
+              ];
+          const remaining = prev.benchTokens.filter((t) => !removeSet.has(t.instanceId));
+          const spot = findNonOverlappingSpot(remaining, options?.spawnX, options?.spawnY);
+          return {
+            ...prev,
+            moves: prev.moves + 1,
+            benchElements: nextBenchElements,
+            benchTokens: [
+              ...remaining,
+              {
+                instanceId: synthId,
+                elementId: merged.id,
+                name: merged.name,
+                emoji: merged.emoji,
+                category: merged.category,
+                x: spot.x,
+                y: spot.y,
+                isSynthesizing: false,
+                justCreated: true,
+                isFirstDiscovery: false,
+              },
+            ],
+          };
+        });
+
+        // Also add newly crafted words to the player's global Codex/Discovery collection without altering global boardTokens
+        setWorkshop((prev) => {
+          const registered = registerCraftDiscovery(
+            prev.elements,
+            prev.recipes,
+            firstName,
+            secondName,
+            {
+              name: merged.name,
+              emoji: merged.emoji,
+              category: merged.category,
+              lore: merged.meaning,
+              source: 'seed',
+              isNewDiscovery: false,
+            },
+            nowMs
+          );
+          return {
+            ...prev,
+            elements: registered.elements,
+            recipes: registered.recipes,
+          };
+        });
+
+        setFeedback({
+          emoji: merged.emoji,
+          name: merged.name,
+          meaning: merged.meaning,
+          isNew: !wasKnownGlobally,
+          isFirst: false,
+          fromLocalCache: false,
+        });
+
+        // Level can ONLY complete when an active merge during this level produces targetWord (no instant-win bug)
+        if (
+          doesWordMatchLevelTarget(merged.name, currentInfinite.targetWord) &&
+          levelCompletionSummaryRef.current === null
+        ) {
+          const modeProgress = levelProgressRef.current[currentInfinite.mode];
+          const completion = recordLevelCompletion(
+            modeProgress,
+            {
+              id: currentInfinite.levelNumber,
+              parMoves: currentInfinite.parMoves,
+              isMasteryChallenge: currentInfinite.isMasteryChallenge,
+              bonusPoints: currentInfinite.bonusPoints,
+            },
+            nextMoves
+          );
+          setLevelProgress((prev) => ({
+            ...prev,
+            [currentInfinite.mode]: completion.next,
+          }));
+          craftAudio.playDiscovery(true, true);
+          setLevelCompletionSummary({
+            level: {
+              id: currentInfinite.levelNumber,
+              targetName: currentInfinite.targetWord,
+              targetEmoji: currentInfinite.targetEmoji,
+              hint: currentInfinite.hint,
+              parMoves: currentInfinite.parMoves,
+            },
+            moves: nextMoves,
+            starsEarned: completion.starsEarned,
+            isModeMastered: false,
+            justUnlockedInfiniteMastery: false,
+            isInfiniteMastery: true,
+            isMasteryChallenge: currentInfinite.isMasteryChallenge,
+            bonusPointsEarned: completion.bonusPointsEarned,
+          });
+        } else {
+          craftAudio.playDiscovery(!wasKnownGlobally, false);
+        }
+        return;
+      }
 
       // 1. Check static 250+ starter dictionary first, then localStorage discovered cache BEFORE any API call
       const currentSnapshot = workshopRef.current;
@@ -572,7 +858,6 @@ export const CraftGameShell: FC = () => {
           };
         });
 
-        adMobService.recordGameplayAction();
         setDailyProgress((prev) =>
           recordChallengeMove(prev, localHit.name, !wasAlreadyKnown).progress
         );
@@ -742,7 +1027,6 @@ export const CraftGameShell: FC = () => {
             isNew: !wasAlreadyKnown,
             isFirst: outcome.isNewDiscovery,
           });
-          adMobService.recordGameplayAction();
           setDailyProgress((prev) =>
             recordChallengeMove(prev, outcome.name, !wasAlreadyKnown).progress
           );
@@ -773,7 +1057,7 @@ export const CraftGameShell: FC = () => {
         activeCombineControllersRef.current.delete(controller);
       }
     },
-    [createInstanceId, findNonOverlappingSpot, recordActiveLevelCraft]
+    [createInstanceId, findNonOverlappingSpot, recordActiveLevelCraft, updateActiveInfiniteLevel]
   );
 
   const combineTokens = useCallback(
@@ -799,6 +1083,26 @@ export const CraftGameShell: FC = () => {
     (element: CraftElement | null | undefined, customX?: number, customY?: number) => {
       if (!element) return;
       craftAudio.playPlace();
+      if (activeInfiniteLevelRef.current) {
+        updateActiveInfiniteLevel((prev) => {
+          const spot = findNonOverlappingSpot(prev.benchTokens, customX, customY);
+          const newToken: BoardToken = {
+            instanceId: createInstanceId(),
+            elementId: element.id,
+            name: element.name,
+            emoji: element.emoji,
+            category: element.category,
+            x: spot.x,
+            y: spot.y,
+            isFirstDiscovery: false,
+          };
+          return {
+            ...prev,
+            benchTokens: [...prev.benchTokens, newToken],
+          };
+        });
+        return;
+      }
       setWorkshop((prev) => {
         const spot = findNonOverlappingSpot(prev.boardTokens, customX, customY);
         const newToken: BoardToken = {
@@ -817,7 +1121,7 @@ export const CraftGameShell: FC = () => {
         };
       });
     },
-    [createInstanceId, findNonOverlappingSpot]
+    [createInstanceId, findNonOverlappingSpot, updateActiveInfiniteLevel]
   );
 
   const handleDockElementClick = useCallback(
@@ -825,9 +1129,10 @@ export const CraftGameShell: FC = () => {
       if (!el?.id) return;
       // 1. If a workbench token is selected, combine it with this dock element
       if (selectedTokenId) {
-        const boardToken = workshopRef.current.boardTokens.find(
-          (t) => t?.instanceId === selectedTokenId
-        );
+        const currentTokens = activeInfiniteLevelRef.current
+          ? activeInfiniteLevelRef.current.benchTokens
+          : workshopRef.current.boardTokens;
+        const boardToken = currentTokens.find((t) => t?.instanceId === selectedTokenId);
         if (boardToken && !boardToken.isSynthesizing) {
           void synthesizePair(boardToken.name, el.name, {
             removeTokenIds: [boardToken.instanceId],
@@ -895,6 +1200,42 @@ export const CraftGameShell: FC = () => {
   }, []);
 
   const handleRandomMix = useCallback(() => {
+    const currentInfinite = activeInfiniteLevelRef.current;
+    if (currentInfinite) {
+      const benchPool = currentInfinite.benchElements;
+      if (benchPool.length === 0) return;
+      const onBenchIds = new Set(benchPool.map((el) => el.id));
+      const newResultPairs: Array<[CraftElement, CraftElement]> = [];
+      const anyValidPairs: Array<[CraftElement, CraftElement]> = [];
+
+      for (let i = 0; i < benchPool.length; i++) {
+        for (let j = i; j < benchPool.length; j++) {
+          const a = benchPool[i];
+          const b = benchPool[j];
+          const hit = resolveInfiniteLevelMerge(currentInfinite.mode, a.name, b.name);
+          if (hit) {
+            anyValidPairs.push([a, b]);
+            if (!onBenchIds.has(hit.id)) {
+              newResultPairs.push([a, b]);
+            }
+          }
+        }
+      }
+
+      const pickPool =
+        newResultPairs.length > 0 ? newResultPairs : anyValidPairs;
+      if (pickPool.length > 0) {
+        const [first, second] = pickPool[Math.floor(Math.random() * pickPool.length)];
+        void synthesizePair(first.name, second.name);
+        return;
+      }
+
+      const first = benchPool[Math.floor(Math.random() * benchPool.length)];
+      const second = benchPool[Math.floor(Math.random() * benchPool.length)];
+      void synthesizePair(first.name, second.name);
+      return;
+    }
+
     const pool = visibleElements.filter((el) => el.id !== 'dust');
     const sourcePool = pool.length > 0 ? pool : visibleElements;
     if (sourcePool.length === 0) return;
@@ -924,19 +1265,46 @@ export const CraftGameShell: FC = () => {
     void synthesizePair(first.name, second.name);
   }, [synthesizePair, visibleElements]);
 
-  const removeBoardToken = useCallback((instanceId: string) => {
-    if (!instanceId) return;
-    setWorkshop((prev) => ({
-      ...prev,
-      boardTokens: prev.boardTokens.filter((t) => t.instanceId !== instanceId),
-    }));
-    setSelectedTokenId((prev) => (prev === instanceId ? null : prev));
-  }, []);
+  const removeBoardToken = useCallback(
+    (instanceId: string) => {
+      if (!instanceId) return;
+      if (activeInfiniteLevelRef.current) {
+        updateActiveInfiniteLevel((prev) => ({
+          ...prev,
+          benchTokens: prev.benchTokens.filter((t) => t.instanceId !== instanceId),
+        }));
+      } else {
+        setWorkshop((prev) => ({
+          ...prev,
+          boardTokens: prev.boardTokens.filter((t) => t.instanceId !== instanceId),
+        }));
+      }
+      setSelectedTokenId((prev) => (prev === instanceId ? null : prev));
+    },
+    [updateActiveInfiniteLevel]
+  );
 
   const duplicateBoardToken = useCallback(
     (token: BoardToken | null | undefined) => {
       if (!token || token.isSynthesizing) return;
       craftAudio.playPlace();
+      if (activeInfiniteLevelRef.current) {
+        updateActiveInfiniteLevel((prev) => {
+          const spot = findNonOverlappingSpot(prev.benchTokens, token.x + 28, token.y + 24);
+          const copy: BoardToken = {
+            ...token,
+            instanceId: createInstanceId(),
+            x: spot.x,
+            y: spot.y,
+            justCreated: false,
+          };
+          return {
+            ...prev,
+            benchTokens: [...prev.benchTokens, copy],
+          };
+        });
+        return;
+      }
       setWorkshop((prev) => {
         const spot = findNonOverlappingSpot(prev.boardTokens, token.x + 28, token.y + 24);
         const copy: BoardToken = {
@@ -952,7 +1320,7 @@ export const CraftGameShell: FC = () => {
         };
       });
     },
-    [createInstanceId, findNonOverlappingSpot]
+    [createInstanceId, findNonOverlappingSpot, updateActiveInfiniteLevel]
   );
 
   const handleClearBoard = useCallback(() => {
@@ -960,8 +1328,12 @@ export const CraftGameShell: FC = () => {
     setSelectedTokenId(null);
     setSelectedDockElement(null);
     setHoverTargetId(null);
+    if (activeInfiniteLevelRef.current) {
+      updateActiveInfiniteLevel((prev) => ({ ...prev, benchTokens: [] }));
+      return;
+    }
     setWorkshop((prev) => ({ ...prev, boardTokens: [] }));
-  }, []);
+  }, [updateActiveInfiniteLevel]);
 
   const handleResetDailyChallenge = useCallback(() => {
     const freshDaily = createDailyChallengeProgress(activePackId, getTodayDateKey());
@@ -990,32 +1362,39 @@ export const CraftGameShell: FC = () => {
       setErrorBanner(null);
       setReportTarget(null);
       setDailyModalOpen(false);
+      activeInfiniteLevelRef.current = null;
+      setActiveInfiniteLevel(null);
+      clearActiveInfiniteSession();
       levelMovesRef.current = 0;
       setActiveLevelId(null);
       setLevelMoves(0);
       setLevelHintVisible(false);
       setLevelCompletionSummary(null);
       setLevelsModalOpen(false);
-      void adMobService.maybeShowInterstitial('pack_switch');
     },
     [abortInFlightCombines]
   );
 
-  const handleResetWorkshop = useCallback(() => {
+  const handleConfirmResetAllProgress = useCallback(() => {
     abortInFlightCombines();
     dragRef.current = null;
     clearWorkshopStorage();
+    clearAllLevelProgressStorage();
+    clearAllInfiniteLevelStorage();
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         window.localStorage.removeItem(DAILY_CHALLENGE_STORAGE_KEY);
+        window.localStorage.removeItem(COMBINATION_CACHE_STORAGE_KEY);
       }
     } catch {
       // Ignore storage access restriction
     }
-    const fresh = createInitialWorkshopState(activePackId);
+    const freshWorkshop = createInitialWorkshopState(activePackId);
+    const freshLevelProgress = createInitialAllLevelProgress();
     const freshDaily = createDailyChallengeProgress(activePackId, getTodayDateKey());
     prevSolvedAtRef.current = null;
-    setWorkshop(fresh);
+    setWorkshop(freshWorkshop);
+    setLevelProgress(freshLevelProgress);
     setDailyProgress(freshDaily);
     setSelectedTokenId(null);
     setSelectedDockElement(null);
@@ -1023,12 +1402,17 @@ export const CraftGameShell: FC = () => {
     setFeedback(null);
     setErrorBanner(null);
     setReportTarget(null);
+    activeInfiniteLevelRef.current = null;
+    setActiveInfiniteLevel(null);
     levelMovesRef.current = 0;
-    setActiveLevelId(null);
+    setActiveLevelId(1);
     setLevelMoves(0);
     setLevelHintVisible(false);
     setLevelCompletionSummary(null);
     setLevelsModalOpen(false);
+    setDailyModalOpen(false);
+    setCompendiumOpen(false);
+    setResetConfirmOpen(false);
     setPhase('playing');
   }, [abortInFlightCombines, activePackId]);
 
@@ -1039,7 +1423,19 @@ export const CraftGameShell: FC = () => {
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (adMobService.getActiveTestAd()) {
+      if (privacyModalOpen) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          setPrivacyModalOpen(false);
+        }
+        return;
+      }
+
+      if (resetConfirmOpen) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          setResetConfirmOpen(false);
+        }
         return;
       }
 
@@ -1137,7 +1533,9 @@ export const CraftGameShell: FC = () => {
     levelCompletionSummary,
     levelsModalOpen,
     phase,
+    privacyModalOpen,
     reportTarget,
+    resetConfirmOpen,
     selectedDockElement,
     selectedTokenId,
     titleSection,
@@ -1201,21 +1599,32 @@ export const CraftGameShell: FC = () => {
     );
     if (!clamped) return;
 
-    const currentTokens = workshopRef.current?.boardTokens;
+    const currentTokens = activeInfiniteLevelRef.current
+      ? activeInfiniteLevelRef.current.benchTokens
+      : workshopRef.current?.boardTokens;
     if (Array.isArray(currentTokens)) {
       const overlap = findOverlappingToken(currentTokens, drag.instanceId, clamped.x, clamped.y);
       setHoverTargetId(overlap ? overlap.instanceId : null);
     }
 
-    setWorkshop((prev) => {
-      if (!prev || !Array.isArray(prev.boardTokens)) return prev;
-      return {
+    if (activeInfiniteLevelRef.current) {
+      updateActiveInfiniteLevel((prev) => ({
         ...prev,
-        boardTokens: prev.boardTokens.map((t) =>
+        benchTokens: prev.benchTokens.map((t) =>
           t.instanceId === drag.instanceId ? { ...t, x: clamped.x, y: clamped.y } : t
         ),
-      };
-    });
+      }));
+    } else {
+      setWorkshop((prev) => {
+        if (!prev || !Array.isArray(prev.boardTokens)) return prev;
+        return {
+          ...prev,
+          boardTokens: prev.boardTokens.map((t) =>
+            t.instanceId === drag.instanceId ? { ...t, x: clamped.x, y: clamped.y } : t
+          ),
+        };
+      });
+    }
   };
 
   const handleTokenPointerUp = (
@@ -1246,7 +1655,9 @@ export const CraftGameShell: FC = () => {
       return;
     }
 
-    const latestTokens = workshopRef.current?.boardTokens;
+    const latestTokens = activeInfiniteLevelRef.current
+      ? activeInfiniteLevelRef.current.benchTokens
+      : workshopRef.current?.boardTokens;
     if (!Array.isArray(latestTokens)) {
       setHoverTargetId(null);
       return;
@@ -1316,9 +1727,12 @@ export const CraftGameShell: FC = () => {
     const elementId = dataTransfer.getData('application/ai-craft-element');
     if (!elementId) return;
 
+    const currentInfinite = activeInfiniteLevelRef.current;
     const currentSnapshot = workshopRef.current;
-    const element = currentSnapshot?.elements.find((el) => el?.id === elementId) ?? null;
-    if (!element || hiddenSet.has(element.id)) return;
+    const element = currentInfinite
+      ? currentInfinite.benchElements.find((el) => el?.id === elementId) ?? null
+      : currentSnapshot?.elements.find((el) => el?.id === elementId) ?? null;
+    if (!element || (!currentInfinite && hiddenSet.has(element.id))) return;
 
     const boardEl = boardRef.current;
     if (!boardEl) return;
@@ -1337,8 +1751,11 @@ export const CraftGameShell: FC = () => {
     );
     if (!clamped) return;
 
+    const targetTokens = currentInfinite
+      ? currentInfinite.benchTokens
+      : currentSnapshot.boardTokens;
     const overlap = findOverlappingToken(
-      currentSnapshot.boardTokens,
+      targetTokens,
       '__dock_drop__',
       clamped.x,
       clamped.y,
@@ -1389,63 +1806,43 @@ export const CraftGameShell: FC = () => {
           }}
           onToggleMute={handleToggleMute}
           onOpenTutorial={() => setHomeTutorialOpen(true)}
-          onOpenPrivacyPolicy={() => setPrivacyPolicyOpen(true)}
+          onOpenPrivacy={() => setPrivacyModalOpen(true)}
         />
+        {privacyModalOpen && (
+          <PrivacyPolicyModal onClose={() => setPrivacyModalOpen(false)} />
+        )}
         <SpotlightTutorial
-          isOpen={homeTutorialOpen && !privacyPolicyOpen}
+          isOpen={homeTutorialOpen && !privacyModalOpen}
           steps={HOME_TUTORIAL_STEPS}
           onComplete={handleCloseHomeTutorial}
           onSkip={handleCloseHomeTutorial}
         />
-        {privacyPolicyOpen && (
-          <PrivacyPolicyView
-            mode="modal"
-            adConsent={adConsent}
-            onChangeAdConsent={handleChangeAdConsent}
-            onClose={() => setPrivacyPolicyOpen(false)}
-          />
-        )}
-        <AdMobOverlayModal />
       </>
     );
   }
 
   if (phase === 'word-chain') {
     return (
-      <>
-        <WordChainModal
-          mode="section"
-          isOnline={isOnline}
-          muted={muted}
-          footerBanner={
-            <AdMobBanner
-              isOnline={isOnline}
-              consent={adConsent}
-              onOpenAdPreferences={() =>
-                handleChangeAdConsent(
-                  adConsent === 'personalized' ? 'non-personalized' : 'personalized'
-                )
-              }
-            />
-          }
-          onToggleMute={handleToggleMute}
-          onSwitchToAlchemy={() => {
-            setTitleSection('classic');
-            handleSwitchPack('classic');
-            setPhase('playing');
-          }}
-          onClose={() => {
-            setWordChainBestStreak(loadBestWordChainStreak());
-            setPhase('title');
-          }}
-        />
-        <AdMobOverlayModal />
-      </>
+      <WordChainModal
+        mode="section"
+        isOnline={isOnline}
+        muted={muted}
+        onToggleMute={handleToggleMute}
+        onSwitchToAlchemy={() => {
+          setTitleSection('classic');
+          handleSwitchPack('classic');
+          setPhase('playing');
+        }}
+        onClose={() => {
+          setWordChainBestStreak(loadBestWordChainStreak());
+          setPhase('title');
+        }}
+      />
     );
   }
 
   return (
-    <main className="w-screen h-screen overflow-hidden bg-[#111620] text-[#F4EFE6] flex flex-col">
+    <main className="w-screen h-[100dvh] overflow-hidden bg-[#111620] text-[#F4EFE6] flex flex-col">
       {/* Compact Game Shell Top Bar */}
       <header className="shrink-0 bg-[#141923] border-b border-[#F4EFE6]/10">
         <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 sm:gap-3 px-2.5 sm:px-4 py-2 sm:py-2.5">
@@ -1468,15 +1865,25 @@ export const CraftGameShell: FC = () => {
                 </span>
                 <span aria-hidden="true" className="opacity-35">·</span>
                 <span
-                  aria-label={`Level ${
-                    activeLevel ? activeLevel.id : currentModeLevelProgress.highestUnlockedLevel
-                  } of 100`}
+                  aria-label={
+                    (activeLevel ? activeLevel.id : currentModeLevelProgress.highestUnlockedLevel) > 100
+                      ? `Infinite Mastery Level ${
+                          activeLevel ? activeLevel.id : currentModeLevelProgress.highestUnlockedLevel
+                        }`
+                      : `Level ${
+                          activeLevel ? activeLevel.id : currentModeLevelProgress.highestUnlockedLevel
+                        } of 100`
+                  }
                 >
                   <span className="text-[#94A3B8]">Lvl </span>
                   <strong data-testid="header-level-count" className="font-mono-tabular text-[#14B8A6]">
                     {activeLevel ? activeLevel.id : currentModeLevelProgress.highestUnlockedLevel}
                   </strong>
-                  <span className="hidden sm:inline text-[#64748B]">/100</span>
+                  <span className="hidden sm:inline text-[#64748B]">
+                    {(activeLevel ? activeLevel.id : currentModeLevelProgress.highestUnlockedLevel) > 100
+                      ? ' · ∞'
+                      : '/100'}
+                  </span>
                 </span>
                 <span aria-hidden="true" className="hidden md:inline opacity-35">·</span>
                 <span className="hidden md:inline">
@@ -1637,13 +2044,38 @@ export const CraftGameShell: FC = () => {
         {activeLevel && (
           <div
             data-testid="active-level-bar"
-            className="border-t border-[#F4EFE6]/10 bg-[#181F2C]/90 px-2.5 sm:px-4 py-1.5 flex flex-col gap-1.5"
+            className={`border-t px-2.5 sm:px-4 py-1.5 flex flex-col gap-1.5 ${
+              activeInfiniteLevel
+                ? 'border-[#14B8A6]/25 bg-[#121F27]/95'
+                : 'border-[#F4EFE6]/10 bg-[#181F2C]/90'
+            }`}
           >
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <div data-tour="active-level-goal" className="flex items-center gap-2 min-w-0">
+            <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs">
+              <div data-tour="active-level-goal" className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
                 <span className="px-1.5 py-0.5 rounded bg-[#FBBF24]/15 border border-[#FBBF24]/40 font-mono-tabular font-bold text-[11px] text-[#FBBF24] shrink-0">
                   Lvl {activeLevel.id}
                 </span>
+
+                {activeInfiniteLevel && (
+                  <span
+                    data-testid="infinite-mastery-badge"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#12332D] border border-[#14B8A6]/50 text-[11px] font-semibold text-[#99F6E4] shrink-0"
+                  >
+                    <InfinityIcon className="w-3 h-3 text-[#14B8A6]" />
+                    <span>Infinite Mastery</span>
+                  </span>
+                )}
+
+                {activeInfiniteLevel?.isMasteryChallenge && (
+                  <span
+                    data-testid="mastery-challenge-badge"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#2A2210] border border-[#FBBF24]/55 text-[11px] font-semibold text-[#FBBF24] shrink-0"
+                  >
+                    <Crown className="w-3 h-3" />
+                    <span>Mastery Challenge</span>
+                  </span>
+                )}
+
                 <span className="font-semibold text-[#F4EFE6] truncate">
                   <span className="text-[#94A3B8] font-normal hidden sm:inline">Craft </span>
                   <span aria-hidden="true">{activeLevel.targetEmoji}</span>{' '}
@@ -1654,11 +2086,34 @@ export const CraftGameShell: FC = () => {
                   className="text-[#CBD5E1] font-mono-tabular whitespace-nowrap shrink-0"
                 >
                   Moves <strong className="text-[#14B8A6]">{levelMoves}</strong>
-                  <span className="hidden sm:inline text-[#64748B]">/{activeLevel.parMoves}</span>
+                  {!activeInfiniteLevel && (
+                    <span className="hidden sm:inline text-[#64748B]">/{activeLevel.parMoves}</span>
+                  )}
                 </span>
+                {activeInfiniteLevel && (
+                  <span
+                    data-testid="active-level-par"
+                    className="text-[#FBBF24] font-mono-tabular whitespace-nowrap shrink-0"
+                  >
+                    Par: {activeLevel.parMoves} {activeLevel.parMoves === 1 ? 'merge' : 'merges'}
+                  </span>
+                )}
               </div>
 
               <div data-tour="active-level-hint" className="flex items-center gap-1.5 shrink-0">
+                {activeInfiniteLevel && (
+                  <button
+                    type="button"
+                    data-testid="reset-infinite-bench-btn"
+                    onClick={handleResetInfiniteBench}
+                    title="Reset isolated bench to starter ingredients"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#111620] hover:bg-[#232C3D] border border-[#14B8A6]/35 text-[11px] font-semibold text-[#99F6E4] hover:text-[#F4EFE6] transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset Bench</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   data-testid="active-level-help-btn"
@@ -1755,7 +2210,7 @@ export const CraftGameShell: FC = () => {
             }}
           >
           {/* Quiet Instruction Guide when empty */}
-          {workshop.boardTokens.length === 0 && !selectedDockElement && (
+          {activeBoardTokens.length === 0 && !selectedDockElement && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none p-6">
               <p className="text-sm text-[#94A3B8] text-center max-w-xs">
                 Click two items in the sidebar, or drag elements onto the workbench to combine.
@@ -1788,8 +2243,8 @@ export const CraftGameShell: FC = () => {
           )}
 
           {/* Active Board Tokens */}
-          {workshop.boardTokens.map((token) => {
-            if (!token || hiddenSet.has(normalizeElementId(token.elementId))) {
+          {activeBoardTokens.map((token) => {
+            if (!token || (!activeInfiniteLevel && hiddenSet.has(normalizeElementId(token.elementId)))) {
               return null;
             }
             const isSelected = selectedTokenId === token.instanceId;
@@ -1941,7 +2396,7 @@ export const CraftGameShell: FC = () => {
         </section>
 
         {/* Right / Bottom Discovered Element Dock */}
-        <aside className="shrink-0 w-full lg:w-[360px] h-[42vh] lg:h-full bg-[#141923] border-t lg:border-t-0 lg:border-l border-[#F4EFE6]/10 flex flex-col min-h-0">
+        <aside className="shrink-0 w-full lg:w-[360px] h-[44dvh] lg:h-full bg-[#141923] border-t lg:border-t-0 lg:border-l border-[#F4EFE6]/10 flex flex-col min-h-0">
           <div className="p-4 border-b border-[#F4EFE6]/10 space-y-3">
             <div className="flex items-center gap-2">
               <div className="relative flex-1 min-w-0">
@@ -1987,6 +2442,18 @@ export const CraftGameShell: FC = () => {
                 </button>
               ))}
             </div>
+
+            {activeInfiniteLevel && (
+              <div
+                data-testid="isolated-bench-indicator"
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#112529] border border-[#14B8A6]/35 text-[11px] text-[#99F6E4]"
+              >
+                <span className="font-semibold">
+                  Isolated Level Bench · {activeInfiniteLevel.benchElements.length} items
+                </span>
+                <span className="text-[#94A3B8] font-mono-tabular">Offline</span>
+              </div>
+            )}
           </div>
 
           <div data-tour="craft-elements" className="flex-1 overflow-y-auto p-4">
@@ -1998,7 +2465,7 @@ export const CraftGameShell: FC = () => {
               <div className="flex flex-wrap gap-2.5 content-start">
                 {filteredElements.map((el) => {
                   const isDockSelected = selectedDockElement?.id === el.id;
-                  const canReport = !isStarterElement(el.id);
+                  const canReport = !activeInfiniteLevel && !isStarterElement(el.id);
 
                   return (
                     <div
@@ -2052,12 +2519,6 @@ export const CraftGameShell: FC = () => {
         </aside>
       </div>
 
-      <AdMobBanner
-        isOnline={isOnline}
-        consent={adConsent}
-        onOpenAdPreferences={() => setPhase('paused')}
-      />
-
       {compendiumOpen && (
         <CompendiumModal
           recipes={workshop.recipes}
@@ -2074,6 +2535,8 @@ export const CraftGameShell: FC = () => {
           activeLevelId={activeLevelId}
           onSelectLevel={handleStartLevel}
           onExitToFreePlay={handleExitLevel}
+          onRequestResetProgress={() => setResetConfirmOpen(true)}
+          onOpenPrivacy={() => setPrivacyModalOpen(true)}
           onClose={() => setLevelsModalOpen(false)}
         />
       )}
@@ -2085,8 +2548,12 @@ export const CraftGameShell: FC = () => {
           moves={levelCompletionSummary.moves}
           starsEarned={levelCompletionSummary.starsEarned}
           isModeMastered={levelCompletionSummary.isModeMastered}
+          justUnlockedInfiniteMastery={levelCompletionSummary.justUnlockedInfiniteMastery}
+          isInfiniteMastery={levelCompletionSummary.isInfiniteMastery}
+          isMasteryChallenge={levelCompletionSummary.isMasteryChallenge}
+          bonusPointsEarned={levelCompletionSummary.bonusPointsEarned}
           onNextLevel={() => handleStartLevel(levelCompletionSummary.level.id + 1)}
-          onReplayLevel={() => handleStartLevel(levelCompletionSummary.level.id)}
+          onReplayLevel={() => handleStartLevel(levelCompletionSummary.level.id, true)}
           onOpenAllLevels={() => {
             setLevelCompletionSummary(null);
             setLevelsModalOpen(true);
@@ -2098,7 +2565,6 @@ export const CraftGameShell: FC = () => {
       {dailyModalOpen && (
         <DailyChallengeModal
           progress={dailyProgress}
-          isOnline={isOnline}
           onResetChallenge={handleResetDailyChallenge}
           onClose={() => setDailyModalOpen(false)}
         />
@@ -2132,8 +2598,6 @@ export const CraftGameShell: FC = () => {
           recipeCount={visibleRecipes.length}
           firstCount={firstDiscoveryCount}
           hiddenCount={hiddenElementIds.length}
-          adConsent={adConsent}
-          onChangeAdConsent={handleChangeAdConsent}
           onResume={() => setPhase('playing')}
           onClearBoard={handleClearBoard}
           onRestoreHidden={handleRestoreHidden}
@@ -2145,22 +2609,81 @@ export const CraftGameShell: FC = () => {
             setTitleSection('word-chain');
             setPhase('word-chain');
           }}
-          onResetWorkshop={handleResetWorkshop}
+          onOpenPrivacy={() => setPrivacyModalOpen(true)}
+          onResetWorkshop={() => setResetConfirmOpen(true)}
           onReturnTitle={() => {
             setTitleSection(activePackId);
             setPhase('title');
           }}
-          onOpenPrivacyPolicy={() => setPrivacyPolicyOpen(true)}
         />
       )}
 
-      {privacyPolicyOpen && (
-        <PrivacyPolicyView
-          mode="modal"
-          adConsent={adConsent}
-          onChangeAdConsent={handleChangeAdConsent}
-          onClose={() => setPrivacyPolicyOpen(false)}
-        />
+      {privacyModalOpen && (
+        <PrivacyPolicyModal onClose={() => setPrivacyModalOpen(false)} />
+      )}
+
+      {resetConfirmOpen && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="reset-progress-title"
+          aria-describedby="reset-progress-desc"
+          data-testid="reset-progress-confirm-modal"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-[#181F2C] border border-[#F4EFE6]/15 shadow-2xl overflow-hidden">
+            <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3 border-b border-[#F4EFE6]/10">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/35 text-[#F87171] shrink-0">
+                  <RotateCcw className="w-4 h-4" />
+                </span>
+                <h2
+                  id="reset-progress-title"
+                  className="font-display text-lg font-bold text-[#F4EFE6]"
+                >
+                  Reset Progress?
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close reset confirmation"
+                onClick={() => setResetConfirmOpen(false)}
+                className="p-1.5 rounded-lg text-[#94A3B8] hover:text-[#F4EFE6] hover:bg-[#232C3D] transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-5 py-4">
+              <p
+                id="reset-progress-desc"
+                className="text-sm leading-relaxed text-[#CBD5E1]"
+              >
+                Are you sure you want to reset all progress? This will reset all modes back to
+                Level 1 and clear your discovered items.
+              </p>
+            </div>
+
+            <div className="px-5 py-4 bg-[#141923] border-t border-[#F4EFE6]/10 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
+              <button
+                type="button"
+                data-testid="reset-progress-cancel-btn"
+                onClick={() => setResetConfirmOpen(false)}
+                className="px-4 py-2.5 rounded-xl bg-[#181F2C] hover:bg-[#232C3D] border border-[#F4EFE6]/15 text-sm font-semibold text-[#E7DFD3] transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="reset-progress-confirm-btn"
+                onClick={handleConfirmResetAllProgress}
+                className="px-4 py-2.5 rounded-xl bg-[#DC2626] hover:bg-[#EF4444] text-sm font-semibold text-white shadow-sm transition-colors cursor-pointer"
+              >
+                Reset Everything
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <SpotlightTutorial
@@ -2174,7 +2697,8 @@ export const CraftGameShell: FC = () => {
           !wordChainOpen &&
           !levelCompletionSummary &&
           !reportTarget &&
-          !privacyPolicyOpen
+          !resetConfirmOpen &&
+          !privacyModalOpen
         }
         steps={CRAFTING_TUTORIAL_STEPS}
         onComplete={handleCloseCraftingTutorial}
@@ -2192,14 +2716,13 @@ export const CraftGameShell: FC = () => {
           !wordChainOpen &&
           !levelCompletionSummary &&
           !reportTarget &&
-          !privacyPolicyOpen
+          !resetConfirmOpen &&
+          !privacyModalOpen
         }
         steps={ACTIVE_LEVEL_TUTORIAL_STEPS}
         onComplete={handleCloseActiveLevelTutorial}
         onSkip={handleCloseActiveLevelTutorial}
       />
-
-      <AdMobOverlayModal />
     </main>
   );
 };

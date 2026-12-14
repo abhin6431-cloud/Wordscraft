@@ -52,10 +52,6 @@ async function startServer(): Promise<void> {
   app.post('/api/report', handleAsyncRoute((req) => processReportPayload(req.body)));
 
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
-  app.get('/privacy', (_req, res) => {
-    const targetDir = process.env.NODE_ENV === 'production' ? 'dist' : 'public';
-    res.sendFile(path.join(__dirname, targetDir, 'privacy.html'));
-  });
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

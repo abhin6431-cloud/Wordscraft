@@ -1,4 +1,4 @@
-const CACHE_NAME = 'words-craft-pwa-v2';
+const CACHE_NAME = 'words-craft-pwa-v3';
 
 const PRECACHE_ASSETS = [
   '/',

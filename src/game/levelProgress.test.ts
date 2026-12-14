@@ -12,6 +12,7 @@ import {
 import { containsBlockedContent } from './craftCompliance';
 import {
   calculateLevelStars,
+  clearAllLevelProgressStorage,
   createInitialAllLevelProgress,
   createInitialModeLevelProgress,
   doesWordMatchLevelTarget,
@@ -176,22 +177,55 @@ test('strict sequential unlocking starts at Level 1, unlocks only N+1, never reg
   assert.equal(progress.completedLevels[1].stars, 3);
   assert.equal(progress.completedLevels[1].bestMoves, 1);
 
-  // Completing Level 100 NEVER overflows highestUnlockedLevel past 100
+  // Completing Level 100 unlocks Infinite Mastery (Level 101)
   const nearEnd = { highestUnlockedLevel: 100, completedLevels: progress.completedLevels };
   const r100 = recordLevelCompletion(nearEnd, lvl100, lvl100.parMoves, 5000);
-  assert.equal(r100.next.highestUnlockedLevel, 100);
-  assert.equal(r100.unlockedNextLevel, null);
+  assert.equal(r100.next.highestUnlockedLevel, 101);
+  assert.equal(r100.unlockedNextLevel, 101);
+  assert.equal(r100.justUnlockedInfiniteMastery, true);
   assert.equal(r100.starsEarned, 3);
+  assert.equal(isLevelUnlocked(r100.next, 101), true);
+  assert.equal(isLevelUnlocked(r100.next, 102), false);
 
-  const stats = getModeProgressStats(r100.next);
-  assert.equal(stats.completedCount, 3);
-  assert.equal(stats.totalStars, 9);
+  // Completing Level 101 unlocks Level 102 and awards Infinite Mastery points
+  const r101 = recordLevelCompletion(
+    r100.next,
+    { id: 101, parMoves: 4, isMasteryChallenge: false, bonusPoints: 100 },
+    4,
+    6000
+  );
+  assert.equal(r101.next.highestUnlockedLevel, 102);
+  assert.equal(r101.unlockedNextLevel, 102);
+  assert.equal(r101.justUnlockedInfiniteMastery, false);
+  assert.equal(r101.starsEarned, 3);
+  assert.equal(r101.bonusPointsEarned, 250); // 3*50 + 100 par bonus
+  assert.equal(r101.next.masteryPoints, 250);
+
+  // Mastery Challenge (every 5th level, e.g. Level 105) awards higher par bonus
+  const r105 = recordLevelCompletion(
+    { ...r101.next, highestUnlockedLevel: 105 },
+    { id: 105, parMoves: 4, isMasteryChallenge: true, bonusPoints: 250 },
+    4,
+    7000
+  );
+  assert.equal(r105.next.highestUnlockedLevel, 106);
+  assert.equal(r105.bonusPointsEarned, 400); // 3*50 + 250 mastery par bonus
+  assert.equal(r105.next.masteryPoints, 650);
+
+  const stats = getModeProgressStats(r105.next);
+  assert.equal(stats.classicCompletedCount, 3);
+  assert.equal(stats.infiniteCompletedCount, 2);
+  assert.equal(stats.completedCount, 5);
+  assert.equal(stats.classicStars, 9);
+  assert.equal(stats.infiniteStars, 6);
+  assert.equal(stats.totalStars, 15);
+  assert.equal(stats.masteryPoints, 650);
   assert.equal(calculateLevelStars(1, 1), 3);
   assert.equal(calculateLevelStars(3, 1), 2);
   assert.equal(calculateLevelStars(5, 1), 1);
 });
 
-test('level progress saves and loads independently per mode in localStorage', () => {
+test('level progress saves and loads independently per mode in localStorage and auto-upgrades cleared Level 100 saves', () => {
   const storage = createMemoryStorage();
   const initial = createInitialAllLevelProgress();
   const classicLvl1 = getLevelById('classic', 1)!;
@@ -210,4 +244,30 @@ test('level progress saves and loads independently per mode in localStorage', ()
   assert.equal(loaded.culinary.completedLevels[1].stars, 2);
   assert.equal(loaded.startup.highestUnlockedLevel, 1);
   assert.deepEqual(loaded.startup.completedLevels, {});
+
+  // Legacy save where Level 100 was completed with highestUnlockedLevel capped at 100 should auto-unlock 101
+  storage.setItem(
+    LEVEL_PROGRESS_STORAGE_KEY,
+    JSON.stringify({
+      culinary: {
+        highestUnlockedLevel: 100,
+        completedLevels: { 100: { stars: 3, bestMoves: 10, completedAt: 999 } },
+      },
+      startup: { highestUnlockedLevel: 1, completedLevels: {} },
+      classic: { highestUnlockedLevel: 1, completedLevels: {} },
+    })
+  );
+  const upgraded = loadAllLevelProgress(storage);
+  assert.equal(upgraded.culinary.highestUnlockedLevel, 101);
+
+  // Clearing storage resets all 3 modes cleanly back to Level 1 with zero completions
+  clearAllLevelProgressStorage(storage);
+  assert.equal(storage.getItem(LEVEL_PROGRESS_STORAGE_KEY), null);
+  const afterClear = loadAllLevelProgress(storage);
+  assert.equal(afterClear.culinary.highestUnlockedLevel, 1);
+  assert.equal(afterClear.startup.highestUnlockedLevel, 1);
+  assert.equal(afterClear.classic.highestUnlockedLevel, 1);
+  assert.deepEqual(afterClear.culinary.completedLevels, {});
+  assert.deepEqual(afterClear.startup.completedLevels, {});
+  assert.deepEqual(afterClear.classic.completedLevels, {});
 });

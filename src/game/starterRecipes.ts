@@ -81,6 +81,7 @@ const RAW_STATIC_RECIPES: ReadonlyArray<readonly [string, string, StaticRecipeEn
   ['night', 'wind', { name: 'Star', emoji: '⭐', category: 'Cosmos', lore: 'Distant beacon glimmering across dark skies.' }],
   ['star', 'star', { name: 'Galaxy', emoji: '🌌', category: 'Cosmos', lore: 'Spiral wheel of billions of glowing suns.' }],
   ['energy', 'galaxy', { name: 'Cosmos', emoji: '🪐', category: 'Cosmos', lore: 'Infinite expanse weaving worlds and nebulae.' }],
+  ['cosmos', 'life', { name: 'Universe', emoji: '🌌', category: 'Cosmos', lore: 'The boundless cosmos alive with galaxies, light, and time.' }],
   ['rain', 'star', { name: 'Comet', emoji: '☄️', category: 'Cosmos', lore: 'Icy traveler trailing luminous stardust.' }],
   ['human', 'star', { name: 'Astronaut', emoji: '🧑‍🚀', category: 'Cosmos', lore: 'Explorer charting orbits beyond the atmosphere.' }],
   ['fire', 'obsidian', { name: 'Blade', emoji: '🗡️', category: 'Construct', lore: 'Keen volcanic edge honed by heat.' }],
@@ -294,6 +295,34 @@ const RAW_STATIC_RECIPES: ReadonlyArray<readonly [string, string, StaticRecipeEn
   ['soup', 'water', { name: 'Broth', emoji: '🥣', category: 'Culinary', lore: 'Steaming savory base ready for noodles and herbs.' }],
   ['coffee', 'milk', { name: 'Latte', emoji: '☕', category: 'Culinary', lore: 'Velvety steamed foam poured over rich espresso.' }],
   ['coffee', 'ice', { name: 'Iced Coffee', emoji: '🧋', category: 'Culinary', lore: 'Chilled dark roast clinking briskly over clear cubes.' }],
+  // High-tier Culinary Kitchen chains for Infinite Mastery
+  ['bakery', 'croissant', { name: 'Patisserie', emoji: '🥐', category: 'Culinary', lore: 'Sunlit Parisian pastry counter glittering with flaky creations.' }],
+  ['bakery', 'pizza', { name: 'Pizzeria', emoji: '🍕', category: 'Culinary', lore: 'Wood-fired neighborhood parlor buzzing with blistered pies.' }],
+  ['marinara', 'spaghetti', { name: 'Bolognese', emoji: '🍝', category: 'Culinary', lore: 'Rich slow-simmered Italian pasta steeped in savory depth.' }],
+  ['bisque', 'garlic bread', { name: 'Bistro Course', emoji: '🥣', category: 'Culinary', lore: 'Velvety soup paired with crisp oven-warmed slices.' }],
+  ['casserole', 'gratin', { name: 'Baked Feast', emoji: '🥘', category: 'Culinary', lore: 'Golden bubbling trays drawn piping hot from the stone hearth.' }],
+  ['panini', 'bruschetta', { name: 'Trattoria', emoji: '🥪', category: 'Culinary', lore: 'Bustling rustic kitchen serving toasted Italian classics.' }],
+  ['ramen', 'dumpling', { name: 'Noodle House', emoji: '🍜', category: 'Culinary', lore: 'Steaming counter ladling fragrant broth and tender pockets.' }],
+  ['quesadilla', 'salsa', { name: 'Fiesta', emoji: '🌮', category: 'Culinary', lore: 'Lively spread of crispy pockets and bright roasted dip.' }],
+  ['margherita', 'focaccia', { name: 'Osteria', emoji: '🍕', category: 'Culinary', lore: 'Warm family dining room famed for wood-fired crusts.' }],
+  ['fondue', 'raclette', { name: 'Chalet', emoji: '🫕', category: 'Culinary', lore: 'Cozy alpine hearth glowing with bubbling golden cheese.' }],
+  ['croissant', 'baguette', { name: 'Boulangerie', emoji: '🥖', category: 'Culinary', lore: 'Artisan French bread studio scented with warm butter.' }],
+  ['stromboli', 'calzone', { name: 'Hearth Trio', emoji: '🥟', category: 'Culinary', lore: 'Crisp folded crusts stuffed with rich molten fillings.' }],
+  ['chowder', 'bread bowl', { name: 'Harbor Kitchen', emoji: '🥣', category: 'Culinary', lore: 'Coastal stove serving hearty bowls carved from fresh loaves.' }],
+  ['pizzeria', 'trattoria', { name: 'Little Italy', emoji: '🍝', category: 'Culinary', lore: 'Lantern-lit avenue famed for wood-fired ovens and pasta.' }],
+  ['patisserie', 'boulangerie', { name: 'Grand Bakery', emoji: '🥐', category: 'Culinary', lore: 'Flagship pastry house crafting towering loaves and tarts.' }],
+  ['osteria', 'bolognese', { name: 'Chef Table', emoji: '🍽️', category: 'Culinary', lore: 'Intimate kitchen-side seating watching masters plate live.' }],
+  ['banquet', 'bistro course', { name: 'Tasting Menu', emoji: '🍽️', category: 'Culinary', lore: 'Curated multi-course journey crafted course by course.' }],
+  ['buffet', 'fiesta', { name: 'Food Festival', emoji: '🎪', category: 'Culinary', lore: 'Open-air celebration packed with sizzling street stalls.' }],
+  ['chalet', 'baked feast', { name: 'Alpine Banquet', emoji: '🏔️', category: 'Culinary', lore: 'Candlelit mountain table brimming with molten winter fare.' }],
+  ['noodle house', 'harbor kitchen', { name: 'Night Market', emoji: '🏮', category: 'Culinary', lore: 'Glowing twilight rows steaming with broth and crisp crusts.' }],
+  ['tasting menu', 'chef table', { name: 'Michelin Star', emoji: '⭐', category: 'Culinary', lore: 'Pinnacle culinary distinction earned through flawless craft.' }],
+  ['feast', 'food festival', { name: 'Gala', emoji: '🥂', category: 'Culinary', lore: 'Grand evening showcase celebrating legendary dishes.' }],
+  ['grand bakery', 'little italy', { name: 'Gastronomy', emoji: '👨‍🍳', category: 'Culinary', lore: 'Timeless art elevating humble dough and heat into wonder.' }],
+  ['night market', 'alpine banquet', { name: 'World Kitchen', emoji: '🌍', category: 'Culinary', lore: 'Global culinary crossroads uniting regional hearth traditions.' }],
+  ['michelin star', 'gastronomy', { name: 'Culinary Empire', emoji: '👑', category: 'Culinary', lore: 'Renowned constellation of kitchens inspiring chefs worldwide.' }],
+  ['gala', 'world kitchen', { name: 'Grand Banquet', emoji: '🏆', category: 'Culinary', lore: 'Once-in-a-century feast uniting master artisans from everywhere.' }],
+  ['culinary empire', 'grand banquet', { name: 'Perfect Feast', emoji: '👑', category: 'Culinary', lore: 'Masterpiece banquet uniting world gastronomy and legendary craft.' }],
 
   // === Startup Simulator Niche (Expanded) ===
   ['code', 'coffee', { name: 'App', emoji: '📱', category: 'Product', lore: 'Midnight espresso compiled into a shipping mobile app.' }],
@@ -350,6 +379,22 @@ const RAW_STATIC_RECIPES: ReadonlyArray<readonly [string, string, StaticRecipeEn
   ['fund', 'startup', { name: 'Series A', emoji: '💼', category: 'Capital', lore: 'Institutional milestone unlocking rapid expansion.' }],
   ['revenue', 'growth', { name: 'Flywheel', emoji: '⚙️', category: 'Strategy', lore: 'Compounding momentum turning every user into an advocate.' }],
   ['sprint', 'release', { name: 'Ship', emoji: '🚀', category: 'Culture', lore: 'Clean deployment crossing the finish line on time.' }],
+  // High-tier Startup Simulator chains for Infinite Mastery
+  ['scaleup', 'series a', { name: 'Series B', emoji: '📈', category: 'Capital', lore: 'Expansion round accelerating hiring and global distribution.' }],
+  ['agent', 'copilot', { name: 'Autopilot', emoji: '🤖', category: 'Tech', lore: 'Self-driving AI workspace shipping tasks end-to-end.' }],
+  ['serverless', 'data center', { name: 'Edge Cloud', emoji: '⚡', category: 'Infra', lore: 'Low-latency global compute running milliseconds from every user.' }],
+  ['brand', 'viral', { name: 'Cult Brand', emoji: '🔥', category: 'Strategy', lore: 'Beloved product with passionate advocates everywhere.' }],
+  ['ship', 'uptime', { name: 'DevOps', emoji: '🛠️', category: 'Infra', lore: 'Automated release pipeline keeping production rock solid.' }],
+  ['keynote', 'launch', { name: 'Hypergrowth', emoji: '🚀', category: 'Milestone', lore: 'Explosive adoption curve bending every chart upward.' }],
+  ['roadmap', 'ecosystem', { name: 'Open Standard', emoji: '📜', category: 'Strategy', lore: 'Shared protocol adopted across the entire industry.' }],
+  ['incubator', 'network', { name: 'Venture Hub', emoji: '🏛️', category: 'Venture', lore: 'Thriving founder district spinning out breakout teams.' }],
+  ['flywheel', 'profit', { name: 'Decacorn', emoji: '🦄', category: 'Milestone', lore: 'Ten-billion-dollar powerhouse compounding effortlessly.' }],
+  ['giant', 'ecosystem', { name: 'Tech Titan', emoji: '🏛️', category: 'Milestone', lore: 'Generational platform shaping how billions work and play.' }],
+  ['autopilot', 'edge cloud', { name: 'Supercloud', emoji: '🌌', category: 'Tech', lore: 'Autonomous planetary compute fabric scaling instantaneously.' }],
+  ['cult brand', 'hypergrowth', { name: 'Category King', emoji: '👑', category: 'Milestone', lore: 'Undisputed leader defining an entire market segment.' }],
+  ['devops', 'open standard', { name: 'Next Internet', emoji: '🌐', category: 'Infra', lore: 'Resilient open architecture powering tomorrow’s web.' }],
+  ['decacorn', 'venture hub', { name: 'Venture Empire', emoji: '💎', category: 'Milestone', lore: 'Flagship dynasty backing generations of legendary builders.' }],
+  ['tech titan', 'supercloud', { name: 'Trillion Titan', emoji: '🚀', category: 'Milestone', lore: 'Historic summit of scale, innovation, and enduring impact.' }],
 
   // === Cross-Pack Bridges & Fun Everyday Combos ===
   ['bakery', 'money', { name: 'Cafe', emoji: '☕', category: 'Culture', lore: 'Cozy neighborhood spot pairing espresso with pastry.' }],
@@ -450,4 +495,36 @@ export function lookupStaticRecipe(
     if (packHit) return packHit;
   }
   return STATIC_STARTER_RECIPES.get(key) ?? null;
+}
+
+export interface StaticRecipeRecord {
+  pairKey: string;
+  firstId: string;
+  secondId: string;
+  entry: StaticRecipeEntry;
+}
+
+/**
+ * Returns all static recipes active for a given mode, with pack-specific overrides applied.
+ */
+export function getStaticRecipeEntries(packId?: string): StaticRecipeRecord[] {
+  const merged = new Map<string, StaticRecipeEntry>(STATIC_STARTER_RECIPES);
+  if (packId) {
+    const overrides = PACK_STATIC_OVERRIDES[packId];
+    if (overrides) {
+      for (const [key, entry] of overrides.entries()) {
+        merged.set(key, entry);
+      }
+    }
+  }
+  const records: StaticRecipeRecord[] = [];
+  for (const [pairKey, entry] of merged.entries()) {
+    const sepIndex = pairKey.indexOf('+');
+    if (sepIndex <= 0) continue;
+    const firstId = pairKey.slice(0, sepIndex);
+    const secondId = pairKey.slice(sepIndex + 1);
+    if (!firstId || !secondId) continue;
+    records.push({ pairKey, firstId, secondId, entry });
+  }
+  return records;
 }

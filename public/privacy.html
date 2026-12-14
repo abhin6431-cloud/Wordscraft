@@ -6,10 +6,10 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
-    <title>Privacy Policy — AI Craft &amp; Word Chain</title>
+    <title>Privacy Policy for WordsCraft (AI CRAFT)</title>
     <meta
       name="description"
-      content="Privacy Policy for AI Craft & Word Chain covering local storage, Gemini word processing, Google AdMob advertising, and user privacy controls."
+      content="Privacy Policy for WordsCraft (AI CRAFT) — zero ads, zero tracking, and local-first game progress."
     />
     <meta name="theme-color" content="#111620" />
     <style>
@@ -27,58 +27,92 @@
         line-height: 1.65;
         -webkit-font-smoothing: antialiased;
       }
+      .top-bar {
+        position: sticky;
+        top: 0;
+        background: rgba(20, 25, 35, 0.95);
+        border-bottom: 1px solid rgba(244, 239, 230, 0.1);
+      }
+      .top-bar-inner {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 14px 20px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .back-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 14px;
+        border-radius: 8px;
+        background: #181f2c;
+        border: 1px solid rgba(20, 184, 166, 0.4);
+        color: #99f6e4;
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      .back-btn:hover {
+        background: #232c3d;
+        color: #f4efe6;
+      }
       main {
         max-width: 760px;
         margin: 0 auto;
-        padding: 40px 20px 64px;
-      }
-      header {
-        padding-bottom: 24px;
-        border-bottom: 1px solid rgba(244, 239, 230, 0.12);
-      }
-      .back-link {
-        display: inline-block;
-        margin-bottom: 16px;
-        font-size: 13px;
-        font-weight: 600;
-        color: #94a3b8;
-        text-decoration: none;
-      }
-      .back-link:hover {
-        color: #f4efe6;
+        padding: 32px 20px 64px;
       }
       h1 {
-        margin: 0;
-        font-size: clamp(1.75rem, 3.5vw, 2.25rem);
-        line-height: 1.2;
-        letter-spacing: -0.02em;
+        margin: 0 0 6px;
+        font-size: clamp(1.5rem, 3.5vw, 2rem);
+        line-height: 1.25;
       }
-      .meta {
-        margin-top: 10px;
-        font-size: 13px;
+      .subtitle {
+        margin: 0 0 24px;
+        font-size: 14px;
         color: #94a3b8;
       }
+      .meta-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 12px;
+        padding: 16px;
+        border-radius: 12px;
+        background: #141923;
+        border: 1px solid rgba(244, 239, 230, 0.1);
+        margin-bottom: 24px;
+        font-size: 13px;
+      }
+      .meta-label {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: #64748b;
+        font-weight: 700;
+      }
+      .meta-value {
+        margin-top: 4px;
+        color: #f4efe6;
+        font-weight: 500;
+      }
       section {
-        margin-top: 32px;
+        margin-bottom: 16px;
+        padding: 16px;
+        border-radius: 12px;
+        background: rgba(20, 25, 35, 0.85);
+        border: 1px solid rgba(244, 239, 230, 0.08);
       }
       h2 {
-        margin: 0 0 10px;
-        font-size: 1.125rem;
+        margin: 0 0 6px;
+        font-size: 1rem;
         color: #f4efe6;
       }
       p {
-        margin: 0 0 12px;
-        font-size: 15px;
+        margin: 0;
+        font-size: 14px;
         color: #cbd5e1;
-      }
-      ul {
-        margin: 0 0 12px;
-        padding-left: 20px;
-        color: #cbd5e1;
-        font-size: 15px;
-      }
-      li {
-        margin-bottom: 8px;
       }
       a {
         color: #14b8a6;
@@ -86,163 +120,84 @@
       a:hover {
         color: #2dd4bf;
       }
-      footer {
-        margin-top: 44px;
-        padding-top: 24px;
-        border-top: 1px solid rgba(244, 239, 230, 0.12);
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        font-size: 13px;
-        color: #94a3b8;
-      }
-      .cta {
-        display: inline-block;
-        padding: 10px 18px;
-        border-radius: 8px;
-        background: #e07a38;
-        color: #111620;
-        font-weight: 700;
-        font-size: 13px;
-        text-decoration: none;
-      }
-      .cta:hover {
-        background: #ea8a4b;
-        color: #111620;
-      }
     </style>
   </head>
   <body>
+    <div class="top-bar">
+      <div class="top-bar-inner">
+        <a class="back-btn" href="/">&larr; Back to Game</a>
+        <span style="font-size: 13px; font-weight: 700; color: #94a3b8;">WordsCraft &middot; AI CRAFT</span>
+      </div>
+    </div>
+
     <main>
-      <header>
-        <a class="back-link" href="/">&larr; Back to AI Craft &amp; Word Chain</a>
-        <h1>Privacy Policy</h1>
-        <div class="meta">
-          AI Craft &amp; Word Chain &middot; Effective December 4, 2026 &middot; Contact:
-          <a href="mailto:abhin6431@gmail.com">abhin6431@gmail.com</a>
+      <h1>Privacy Policy for WordsCraft (AI CRAFT)</h1>
+      <p class="subtitle">Zero ads &middot; Zero tracking &middot; Local-first progress</p>
+
+      <div class="meta-grid">
+        <div>
+          <div class="meta-label">Effective Date</div>
+          <div class="meta-value">December 14, 2026</div>
         </div>
-      </header>
+        <div>
+          <div class="meta-label">Developer</div>
+          <div class="meta-value">Abhinav1243</div>
+        </div>
+        <div>
+          <div class="meta-label">Contact Email</div>
+          <div class="meta-value">
+            <a href="mailto:abhin6431@gmail.com">abhin6431@gmail.com</a>
+          </div>
+        </div>
+      </div>
 
-      <section id="overview">
-        <h2>1. Overview &amp; No-Account Design</h2>
+      <section>
+        <h2>Overview</h2>
         <p>
-          AI Craft &amp; Word Chain is designed so you can play immediately without creating an account.
-          We do not ask for or collect your name, email address, phone number, home address, contacts,
-          photos, or payment details inside the app.
-        </p>
-        <p>
-          Your workshop progress&mdash;including discovered elements, recipes, daily challenge progress,
-          Word Chain best streaks, audio mute setting, and ad privacy choice&mdash;is saved locally on
-          your device using browser storage (<code>localStorage</code>).
+          WordsCraft (&ldquo;the App&rdquo;, &ldquo;we&rdquo;, &ldquo;our&rdquo;, or &ldquo;us&rdquo;) respects your privacy.
+          You can play our word puzzle game on Android and the web without creating an account or providing personal information.
         </p>
       </section>
 
-      <section id="ai-processing">
-        <h2>2. AI Word Synthesis &amp; Word Chain Processing</h2>
+      <section>
+        <h2>No Personal Data Collected</h2>
         <p>
-          When you combine two uncached elements in AI Craft or submit a word in Word Chain, the app
-          sends only the submitted game words (for example, two element nouns or your current chain
-          word) to our server API, which forwards the stripped word prompt to the Google Gemini API to
-          generate the next game result.
-        </p>
-        <ul>
-          <li>No personal identifiers, account tokens, device IDs, or user profiles are attached to AI word prompts.</li>
-          <li>Non-personal game discoveries (element pair to resulting concept and emoji) may be cached on our server to speed up future combinations and reduce redundant AI requests.</li>
-          <li>If you flag an element using the in-app Report/Hide control, it is hidden immediately on your device and any matching cached entry is removed from our server cache.</li>
-        </ul>
-      </section>
-
-      <section id="advertising">
-        <h2>3. Advertising (Google AdMob &amp; Ad Preferences)</h2>
-        <p>
-          To keep AI Craft &amp; Word Chain free to play, the app integrates Google AdMob (App ID
-          <code>ca-app-pub-1864319764138801~1136084627</code>, Publisher ID
-          <code>pub-1864319764138801</code>) on supported mobile platforms and optional Google AdSense
-          on web.
-        </p>
-        <p>
-          Depending on your consent choice and device settings, Google and its advertising partners may
-          process device identifiers (such as the Android Advertising ID), approximate location derived
-          from IP address, ad interaction events, and basic diagnostic data to deliver, personalize,
-          limit frequency of, and measure advertisements.
-        </p>
-        <ul>
-          <li>
-            <strong>In-App Consent Control:</strong> Switch between Personalized and Non-Personalized
-            ads at any time inside the app under <em>Pause &rarr; AdMob Privacy Preferences</em> or via
-            the <em>Ad Privacy</em> button on the banner.
-          </li>
-          <li>
-            <strong>Device-Level Opt-Out:</strong> On Android, you can reset or delete your Advertising
-            ID under <em>Settings &rarr; Google &rarr; Ads</em>.
-          </li>
-          <li>
-            <strong>Google Policies:</strong> Read Google&rsquo;s
-            <a href="https://policies.google.com/technologies/ads" rel="noopener noreferrer">Advertising Privacy &amp; Terms</a>
-            and
-            <a href="https://policies.google.com/privacy" rel="noopener noreferrer">Google Privacy Policy</a>.
-          </li>
-        </ul>
-      </section>
-
-      <section id="local-storage-pwa">
-        <h2>4. Local Storage, Cookies &amp; Offline PWA Cache</h2>
-        <p>
-          We use local browser storage solely to remember your game saves, daily challenges, hidden
-          elements, and ad consent preference. When installed as a Progressive Web App (PWA), a service
-          worker caches core static app files locally so the game loads quickly and supports offline
-          play using cached recipes.
-        </p>
-        <p>
-          We do not use third-party analytics trackers or cross-site behavioral tracking scripts of our own.
+          We do not collect, store, or share personal details such as your name, email address, phone number, contacts, or location.
         </p>
       </section>
 
-      <section id="children">
-        <h2>5. Family-Friendly Filtering &amp; Children&rsquo;s Privacy</h2>
+      <section>
+        <h2>Local Game Progress (localStorage)</h2>
         <p>
-          AI Craft &amp; Word Chain enforces family-friendly word filtering on both inputs and AI
-          outputs. We do not knowingly collect personal information from children under 13 (or the
-          applicable age of digital consent in your region).
-        </p>
-        <p>
-          If you are a parent or guardian and believe personal data was inadvertently shared with us,
-          please email <a href="mailto:abhin6431@gmail.com">abhin6431@gmail.com</a> and we will
-          promptly delete it.
+          Your unlocked levels, Infinite Mastery progress, and discovered words are stored locally on your own device using standard
+          browser/app storage (localStorage). This data stays on your device and can be erased anytime using the in-app
+          &ldquo;Reset Progress&rdquo; button or by clearing your app/browser data.
         </p>
       </section>
 
-      <section id="retention-deletion">
-        <h2>6. Data Retention &amp; How to Delete Your Data</h2>
+      <section>
+        <h2>Online Word Combinations</h2>
         <p>
-          Because gameplay progress is stored locally on your own device, you stay in complete control of it:
-        </p>
-        <ul>
-          <li><strong>In-App Reset:</strong> Open <em>Pause &rarr; Reset All Discoveries</em> to wipe your local workshop saves immediately.</li>
-          <li><strong>Browser / App Storage:</strong> Clearing site data or uninstalling the app removes all locally stored progress and preferences.</li>
-          <li><strong>Server Cache:</strong> Cached word combinations contain only generic nouns/emojis and no personal data.</li>
-        </ul>
-      </section>
-
-      <section id="changes-contact">
-        <h2>7. Policy Updates &amp; Contact Us</h2>
-        <p>
-          We may update this Privacy Policy periodically as the game evolves or to stay compliant with
-          Google Play, AdMob, and privacy regulations. The Effective Date at the top of this page
-          reflects the latest revision.
-        </p>
-        <p>
-          For privacy questions, Google Play Data Safety inquiries, or deletion requests, contact us at
-          <a href="mailto:abhin6431@gmail.com">abhin6431@gmail.com</a>.
+          If you use features that request new word combinations or definitions over the internet, only the word pair submitted is
+          processed temporarily to return the game result, without linking it to your personal identity.
         </p>
       </section>
 
-      <footer>
-        <span>&copy; 2026 AI Craft &amp; Word Chain</span>
-        <a class="cta" href="/">Play AI Craft &amp; Word Chain</a>
-      </footer>
+      <section>
+        <h2>No Ads or Tracking</h2>
+        <p>
+          WordsCraft does not display third-party advertisements and does not use advertising SDKs (such as Google AdMob) or
+          advertising IDs to track you.
+        </p>
+      </section>
+
+      <section>
+        <h2>Hosting &amp; Distribution</h2>
+        <p>
+          Our web version is hosted on Vercel and our Android app is distributed via Google Play. Standard hosting or store
+          infrastructure may process basic technical requests needed to deliver the app, without building personal tracking profiles.
+        </p>
+      </section>
     </main>
   </body>
 </html>

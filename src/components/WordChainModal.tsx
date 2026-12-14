@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FC, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FC, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -20,7 +20,6 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { adMobService } from '../game/adMobService';
 import { craftAudio } from '../game/craftAudio';
 import { fetchWithTimeout, isDeviceOnline } from '../game/networkGuard';
 import {
@@ -106,7 +105,6 @@ interface WordChainModalProps {
   mode?: 'modal' | 'section';
   isOnline: boolean;
   muted?: boolean;
-  footerBanner?: ReactNode;
   onToggleMute?: () => void;
   onSwitchToAlchemy?: () => void;
   onClose: () => void;
@@ -123,7 +121,6 @@ export const WordChainModal: FC<WordChainModalProps> = ({
   mode = 'modal',
   isOnline,
   muted = false,
-  footerBanner,
   onToggleMute,
   onSwitchToAlchemy,
   onClose,
@@ -282,7 +279,6 @@ export const WordChainModal: FC<WordChainModalProps> = ({
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (adMobService.getActiveTestAd()) return;
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -1029,7 +1025,7 @@ export const WordChainModal: FC<WordChainModalProps> = ({
           ? `w-full max-w-2xl flex-1 min-h-0 rounded-xl bg-[#181F2C] border border-[#F4EFE6]/15 ${
               isCompact ? 'p-2' : 'p-3 sm:p-5'
             } shadow-[0_24px_60px_rgba(0,0,0,0.45)] flex flex-col overflow-hidden relative`
-          : `w-full max-w-xl h-full sm:h-auto sm:max-h-[90dvh] rounded-xl bg-[#181F2C] border border-[#F4EFE6]/15 ${
+          : `w-full max-w-xl h-full sm:h-auto sm:max-h-[92dvh] rounded-xl bg-[#181F2C] border border-[#F4EFE6]/15 ${
               isCompact ? 'p-2' : 'p-3 sm:p-5'
             } shadow-[0_24px_60px_rgba(0,0,0,0.65)] flex flex-col overflow-hidden relative`
       }
@@ -1707,7 +1703,6 @@ export const WordChainModal: FC<WordChainModalProps> = ({
           {boardContent}
         </section>
 
-        {!isCompact && footerBanner}
         <SpotlightTutorial
           isOpen={tutorialOpen && matchResult === null}
           steps={WORD_CHAIN_TUTORIAL_STEPS}

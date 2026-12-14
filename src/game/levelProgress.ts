@@ -3,16 +3,19 @@ import type { StarterPackId } from './craftEngine';
 
 export const LEVEL_PROGRESS_STORAGE_KEY = 'ai_craft_levels_progress_v1';
 export const MAX_LEVEL_ID = 100;
+export const INFINITE_MASTERY_START_LEVEL = 101;
 
 export interface LevelCompletionRecord {
   stars: 1 | 2 | 3;
   bestMoves: number;
   completedAt: number;
+  bonusPoints?: number;
 }
 
 export interface ModeLevelProgress {
   highestUnlockedLevel: number;
   completedLevels: Record<number, LevelCompletionRecord>;
+  masteryPoints?: number;
 }
 
 export type AllModesLevelProgress = Record<StarterPackId, ModeLevelProgress>;
@@ -21,6 +24,7 @@ export function createInitialModeLevelProgress(): ModeLevelProgress {
   return {
     highestUnlockedLevel: 1,
     completedLevels: {},
+    masteryPoints: 0,
   };
 }
 
@@ -187,39 +191,81 @@ export function calculateLevelStars(moves: number, parMoves: number): 1 | 2 | 3 
   return 1;
 }
 
+export function isInfiniteMasteryLevel(levelId: number): boolean {
+  return Number.isInteger(levelId) && levelId >= INFINITE_MASTERY_START_LEVEL;
+}
+
+export function isMasteryChallengeLevel(levelId: number): boolean {
+  return isInfiniteMasteryLevel(levelId) && levelId % 5 === 0;
+}
+
+export function isInfiniteMasteryUnlocked(progress: ModeLevelProgress): boolean {
+  return (
+    Boolean(progress.completedLevels[MAX_LEVEL_ID]) ||
+    progress.highestUnlockedLevel >= INFINITE_MASTERY_START_LEVEL
+  );
+}
+
 export function isLevelUnlocked(progress: ModeLevelProgress, levelId: number): boolean {
-  if (!Number.isInteger(levelId) || levelId < 1 || levelId > MAX_LEVEL_ID) {
+  if (!Number.isInteger(levelId) || levelId < 1) {
+    return false;
+  }
+  if (levelId >= INFINITE_MASTERY_START_LEVEL && !isInfiniteMasteryUnlocked(progress)) {
     return false;
   }
   return levelId <= progress.highestUnlockedLevel;
 }
 
+export interface CompletableLevelMeta {
+  id: number;
+  parMoves: number;
+  isMasteryChallenge?: boolean;
+  bonusPoints?: number;
+}
+
 /**
  * Strictly sequential unlock progression:
- * - Completing Level N unlocks ONLY Level N + 1
- * - Clamped via Math.min(100, Math.max(highestUnlockedLevel, level.id + 1))
- *   so replaying an earlier level NEVER lowers highestUnlockedLevel and Level 100 never overflows to 101.
- * - Preserves higher saved stars and lower bestMoves on replays.
+ * - Levels 1-99: completing Level N unlocks ONLY Level N + 1.
+ * - Level 100: completing Level 100 unlocks Infinite Mastery (Level 101).
+ * - Infinite Mastery (Levels 101+): completing Level N unlocks Level N + 1 endlessly.
+ * - Replaying an earlier level NEVER lowers highestUnlockedLevel and preserves higher stars / lower bestMoves.
  */
 export function recordLevelCompletion(
   current: ModeLevelProgress,
-  level: GameLevel,
+  level: GameLevel | CompletableLevelMeta,
   moves: number,
   completedAt: number = Date.now()
 ): {
   next: ModeLevelProgress;
   starsEarned: 1 | 2 | 3;
   unlockedNextLevel: number | null;
+  justUnlockedInfiniteMastery: boolean;
+  bonusPointsEarned: number;
   isNewBest: boolean;
 } {
   const safeMoves = Math.max(1, Math.floor(moves));
   const starsEarned = calculateLevelStars(safeMoves, level.parMoves);
-  const nextHighest = Math.min(
-    MAX_LEVEL_ID,
-    Math.max(current.highestUnlockedLevel, level.id + 1)
-  );
+  const wasInfiniteUnlocked = isInfiniteMasteryUnlocked(current);
+  const nextHighest = Math.max(current.highestUnlockedLevel, level.id + 1);
   const unlockedNextLevel =
     nextHighest > current.highestUnlockedLevel ? nextHighest : null;
+  const justUnlockedInfiniteMastery =
+    !wasInfiniteUnlocked && level.id === MAX_LEVEL_ID;
+
+  const isMasteryChallenge =
+    ('isMasteryChallenge' in level && Boolean(level.isMasteryChallenge)) ||
+    isMasteryChallengeLevel(level.id);
+  const parBonusBase =
+    'bonusPoints' in level && typeof level.bonusPoints === 'number'
+      ? Math.max(0, Math.floor(level.bonusPoints))
+      : isMasteryChallenge
+        ? 250
+        : isInfiniteMasteryLevel(level.id)
+          ? 100
+          : 0;
+  const bonusPointsEarned = isInfiniteMasteryLevel(level.id)
+    ? starsEarned * 50 + (safeMoves <= level.parMoves ? parBonusBase : 0)
+    : 0;
 
   const existing = current.completedLevels[level.id];
   const mergedStars: 1 | 2 | 3 = existing
@@ -228,39 +274,68 @@ export function recordLevelCompletion(
   const mergedBestMoves = existing
     ? Math.min(existing.bestMoves, safeMoves)
     : safeMoves;
+  const prevBonus = existing?.bonusPoints ?? 0;
+  const mergedBonus = Math.max(prevBonus, bonusPointsEarned);
+  const addedMasteryPoints = Math.max(0, mergedBonus - prevBonus);
   const isNewBest =
     !existing || starsEarned > existing.stars || safeMoves < existing.bestMoves;
 
   return {
     next: {
       highestUnlockedLevel: nextHighest,
+      masteryPoints: (current.masteryPoints ?? 0) + addedMasteryPoints,
       completedLevels: {
         ...current.completedLevels,
         [level.id]: {
           stars: mergedStars,
           bestMoves: mergedBestMoves,
           completedAt: isNewBest ? completedAt : existing.completedAt,
+          ...(mergedBonus > 0 ? { bonusPoints: mergedBonus } : {}),
         },
       },
     },
     starsEarned,
     unlockedNextLevel,
+    justUnlockedInfiniteMastery,
+    bonusPointsEarned,
     isNewBest,
   };
 }
 
 export function getModeProgressStats(progress: ModeLevelProgress): {
   completedCount: number;
+  classicCompletedCount: number;
+  infiniteCompletedCount: number;
   totalStars: number;
+  classicStars: number;
+  infiniteStars: number;
+  masteryPoints: number;
 } {
-  const records = Object.values(progress.completedLevels);
-  let totalStars = 0;
-  for (const rec of records) {
-    totalStars += rec.stars;
+  let classicCompletedCount = 0;
+  let infiniteCompletedCount = 0;
+  let classicStars = 0;
+  let infiniteStars = 0;
+
+  for (const [idKey, rec] of Object.entries(progress.completedLevels)) {
+    const id = Number(idKey);
+    if (!Number.isInteger(id) || id < 1) continue;
+    if (id <= MAX_LEVEL_ID) {
+      classicCompletedCount += 1;
+      classicStars += rec.stars;
+    } else {
+      infiniteCompletedCount += 1;
+      infiniteStars += rec.stars;
+    }
   }
+
   return {
-    completedCount: records.length,
-    totalStars,
+    completedCount: classicCompletedCount + infiniteCompletedCount,
+    classicCompletedCount,
+    infiniteCompletedCount,
+    totalStars: classicStars + infiniteStars,
+    classicStars,
+    infiniteStars,
+    masteryPoints: progress.masteryPoints ?? 0,
   };
 }
 
@@ -273,13 +348,13 @@ function sanitizeModeProgress(raw: unknown): ModeLevelProgress {
     typeof obj.highestUnlockedLevel === 'number' && Number.isFinite(obj.highestUnlockedLevel)
       ? Math.floor(obj.highestUnlockedLevel)
       : 1;
-  const highestUnlockedLevel = Math.min(MAX_LEVEL_ID, Math.max(1, rawHighest));
+  let highestUnlockedLevel = Math.max(1, rawHighest);
 
   const completedLevels: Record<number, LevelCompletionRecord> = {};
   if (obj.completedLevels && typeof obj.completedLevels === 'object' && !Array.isArray(obj.completedLevels)) {
     for (const [k, v] of Object.entries(obj.completedLevels as Record<string, unknown>)) {
       const id = Number(k);
-      if (!Number.isInteger(id) || id < 1 || id > MAX_LEVEL_ID) continue;
+      if (!Number.isInteger(id) || id < 1) continue;
       if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
       const rec = v as Record<string, unknown>;
       const rawStars = typeof rec.stars === 'number' ? Math.floor(rec.stars) : 1;
@@ -292,13 +367,33 @@ function sanitizeModeProgress(raw: unknown): ModeLevelProgress {
         typeof rec.completedAt === 'number' && Number.isFinite(rec.completedAt)
           ? rec.completedAt
           : Date.now();
-      completedLevels[id] = { stars, bestMoves, completedAt };
+      const bonusPoints =
+        typeof rec.bonusPoints === 'number' && Number.isFinite(rec.bonusPoints) && rec.bonusPoints > 0
+          ? Math.floor(rec.bonusPoints)
+          : undefined;
+      completedLevels[id] = {
+        stars,
+        bestMoves,
+        completedAt,
+        ...(bonusPoints !== undefined ? { bonusPoints } : {}),
+      };
     }
   }
+
+  // Upgrade existing saves where Level 100 was already cleared so Level 101 is unlocked automatically
+  if (completedLevels[MAX_LEVEL_ID] && highestUnlockedLevel < INFINITE_MASTERY_START_LEVEL) {
+    highestUnlockedLevel = INFINITE_MASTERY_START_LEVEL;
+  }
+
+  const masteryPoints =
+    typeof obj.masteryPoints === 'number' && Number.isFinite(obj.masteryPoints) && obj.masteryPoints >= 0
+      ? Math.floor(obj.masteryPoints)
+      : 0;
 
   return {
     highestUnlockedLevel,
     completedLevels,
+    masteryPoints,
   };
 }
 
@@ -346,5 +441,15 @@ export function saveAllLevelProgress(
     return true;
   } catch {
     return false;
+  }
+}
+
+export function clearAllLevelProgressStorage(storage?: Storage | null): void {
+  const target = resolveStorage(storage);
+  if (!target) return;
+  try {
+    target.removeItem(LEVEL_PROGRESS_STORAGE_KEY);
+  } catch {
+    // Ignore storage access restriction
   }
 }

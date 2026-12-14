@@ -34,7 +34,7 @@ interface CraftTitleOverlayProps {
   onOpenLevels?: () => void;
   onToggleMute: () => void;
   onOpenTutorial?: () => void;
-  onOpenPrivacyPolicy?: () => void;
+  onOpenPrivacy?: () => void;
 }
 
 const PACK_ORDER: StarterPackId[] = ['culinary', 'startup', 'classic'];
@@ -64,7 +64,7 @@ export const CraftTitleOverlay: FC<CraftTitleOverlayProps> = ({
   onOpenLevels,
   onToggleMute,
   onOpenTutorial,
-  onOpenPrivacyPolicy,
+  onOpenPrivacy,
 }) => {
   const activePack = STARTER_PACKS[packId] ?? STARTER_PACKS[DEFAULT_STARTER_PACK_ID];
   const isWordChain = selectedSection === 'word-chain';
@@ -339,7 +339,9 @@ export const CraftTitleOverlay: FC<CraftTitleOverlayProps> = ({
                     ·
                   </span>
                   <span className="font-mono-tabular text-base font-bold text-[#F4EFE6]">
-                    {highestUnlockedLevel} / 100
+                    {highestUnlockedLevel > 100
+                      ? `Lvl ${highestUnlockedLevel} · ∞`
+                      : `${highestUnlockedLevel} / 100`}
                   </span>
                 </div>
               </>
@@ -380,7 +382,11 @@ export const CraftTitleOverlay: FC<CraftTitleOverlayProps> = ({
                   className="inline-flex items-center gap-2 min-h-[48px] px-5 py-3 rounded-xl bg-[#12332D] hover:bg-[#17423B] border border-[#14B8A6]/60 text-[#99F6E4] hover:text-[#F4EFE6] active:scale-[0.98] font-display font-bold text-sm sm:text-base tracking-wide focus-visible:outline-2 focus-visible:outline-[#14B8A6] transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Layers className="w-4 h-4 text-[#FBBF24]" />
-                  <span>Play Levels (Lvl {highestUnlockedLevel})</span>
+                  <span>
+                    {highestUnlockedLevel > 100
+                      ? `Infinite Mastery (Lvl ${highestUnlockedLevel})`
+                      : `Play Levels (Lvl ${highestUnlockedLevel})`}
+                  </span>
                 </button>
               )}
             </div>
@@ -425,22 +431,15 @@ export const CraftTitleOverlay: FC<CraftTitleOverlayProps> = ({
           )}
         </div>
 
-        {onOpenPrivacyPolicy ? (
+        {onOpenPrivacy && (
           <button
             type="button"
-            data-testid="title-privacy-policy-btn"
-            onClick={onOpenPrivacyPolicy}
-            className="text-xs text-[#94A3B8] hover:text-[#F4EFE6] underline underline-offset-4 decoration-[#94A3B8]/40 hover:decoration-[#F4EFE6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            data-testid="home-privacy-btn"
+            onClick={onOpenPrivacy}
+            className="text-xs text-[#94A3B8] hover:text-[#14B8A6] underline underline-offset-4 decoration-[#94A3B8]/40 hover:decoration-[#14B8A6] transition-colors cursor-pointer shrink-0"
           >
             Privacy Policy
           </button>
-        ) : (
-          <a
-            href="/privacy.html"
-            className="text-xs text-[#94A3B8] hover:text-[#F4EFE6] underline underline-offset-4 decoration-[#94A3B8]/40 hover:decoration-[#F4EFE6] transition-colors whitespace-nowrap shrink-0"
-          >
-            Privacy Policy
-          </a>
         )}
       </div>
     </div>

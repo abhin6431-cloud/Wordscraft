@@ -27,7 +27,7 @@ export const CompendiumModal: FC<CompendiumModalProps> = ({
       aria-labelledby="compendium-title"
       className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#0B0F17]/80"
     >
-      <div className="w-full max-w-2xl max-h-[82vh] flex flex-col rounded-xl bg-[#141923] border border-[#F4EFE6]/15 shadow-[0_24px_70px_rgba(0,0,0,0.75)] overflow-hidden">
+      <div className="w-full max-w-2xl max-h-[88dvh] flex flex-col rounded-xl bg-[#141923] border border-[#F4EFE6]/15 shadow-[0_24px_70px_rgba(0,0,0,0.75)] overflow-hidden">
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-[#F4EFE6]/10 bg-[#181F2C]">
           <div className="flex items-center gap-2.5">
             <BookOpen className="w-5 h-5 text-[#FBBF24]" />

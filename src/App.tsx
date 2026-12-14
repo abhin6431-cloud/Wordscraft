@@ -1,44 +1,30 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CraftGameShell } from './components/CraftGameShell';
-import { PrivacyPolicyView } from './components/PrivacyPolicyView';
-import { adMobService, type AdConsentMode } from './game/adMobService';
-import { isPrivacyPolicyPath } from './game/privacyPolicy';
+import { isPrivacyRoute, PrivacyPolicyPage } from './components/PrivacyPolicy';
 
 export default function App() {
-  const [showingPrivacyPage, setShowingPrivacyPage] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? isPrivacyPolicyPath(window.location.pathname) : false
+  const [showPrivacyPage, setShowPrivacyPage] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? isPrivacyRoute(window.location.pathname) : false
   );
-  const [adConsent, setAdConsent] = useState<AdConsentMode>(() => adMobService.getConsent());
 
   useEffect(() => {
-    const onPopState = () => {
-      setShowingPrivacyPage(isPrivacyPolicyPath(window.location.pathname));
+    if (typeof window === 'undefined') return undefined;
+    const syncRoute = () => {
+      setShowPrivacyPage(isPrivacyRoute(window.location.pathname));
     };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('popstate', syncRoute);
+    return () => window.removeEventListener('popstate', syncRoute);
   }, []);
 
-  const handleChangeAdConsent = useCallback((mode: AdConsentMode) => {
-    adMobService.setConsent(mode);
-    setAdConsent(mode);
-  }, []);
-
-  const handleReturnToGame = useCallback(() => {
-    if (typeof window !== 'undefined' && isPrivacyPolicyPath(window.location.pathname)) {
+  const handleBackToGame = useCallback(() => {
+    if (typeof window !== 'undefined') {
       window.history.pushState({}, '', '/');
     }
-    setShowingPrivacyPage(false);
+    setShowPrivacyPage(false);
   }, []);
 
-  if (showingPrivacyPage) {
-    return (
-      <PrivacyPolicyView
-        mode="page"
-        adConsent={adConsent}
-        onChangeAdConsent={handleChangeAdConsent}
-        onClose={handleReturnToGame}
-      />
-    );
+  if (showPrivacyPage) {
+    return <PrivacyPolicyPage onBackToGame={handleBackToGame} />;
   }
 
   return <CraftGameShell />;

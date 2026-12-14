@@ -1,6 +1,5 @@
 import type { FC } from 'react';
-import { Eye, Home, Link2, Play, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react';
-import type { AdConsentMode } from '../game/adMobService';
+import { Eye, Home, Link2, Play, RotateCcw, Trash2 } from 'lucide-react';
 import { STARTER_PACKS, type StarterPackId } from '../game/craftEngine';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -10,16 +9,14 @@ interface CraftPauseModalProps {
   recipeCount: number;
   firstCount: number;
   hiddenCount?: number;
-  adConsent: AdConsentMode;
-  onChangeAdConsent: (mode: AdConsentMode) => void;
   onResume: () => void;
   onClearBoard: () => void;
   onRestoreHidden?: () => void;
   onSwitchPack: (packId: StarterPackId) => void;
   onOpenWordChain?: () => void;
+  onOpenPrivacy?: () => void;
   onResetWorkshop: () => void;
   onReturnTitle: () => void;
-  onOpenPrivacyPolicy?: () => void;
 }
 
 const PACK_ORDER: StarterPackId[] = ['culinary', 'startup', 'classic'];
@@ -30,16 +27,14 @@ export const CraftPauseModal: FC<CraftPauseModalProps> = ({
   recipeCount,
   firstCount,
   hiddenCount = 0,
-  adConsent,
-  onChangeAdConsent,
   onResume,
   onClearBoard,
   onRestoreHidden,
   onSwitchPack,
   onOpenWordChain,
+  onOpenPrivacy,
   onResetWorkshop,
   onReturnTitle,
-  onOpenPrivacyPolicy,
 }) => {
   return (
     <div
@@ -121,54 +116,6 @@ export const CraftPauseModal: FC<CraftPauseModalProps> = ({
           </div>
         </div>
 
-        {/* Google AdMob Privacy Preferences */}
-        <div className="mb-5">
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#CBD5E1]">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#14B8A6]" />
-              <span>AdMob Privacy Preferences</span>
-            </div>
-            {onOpenPrivacyPolicy && (
-              <button
-                type="button"
-                data-testid="pause-privacy-policy-btn"
-                onClick={onOpenPrivacyPolicy}
-                className="text-xs font-medium text-[#14B8A6] hover:text-[#2DD4BF] underline underline-offset-2 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Privacy Policy
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#111620] border border-[#F4EFE6]/10">
-            <button
-              type="button"
-              data-testid="ad-consent-personalized"
-              aria-pressed={adConsent === 'personalized'}
-              onClick={() => onChangeAdConsent('personalized')}
-              className={`min-h-[38px] px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                adConsent === 'personalized'
-                  ? 'bg-[#232C3D] text-[#F4EFE6]'
-                  : 'text-[#94A3B8] hover:text-[#F4EFE6]'
-              }`}
-            >
-              Personalized
-            </button>
-            <button
-              type="button"
-              data-testid="ad-consent-non-personalized"
-              aria-pressed={adConsent === 'non-personalized'}
-              onClick={() => onChangeAdConsent('non-personalized')}
-              className={`min-h-[38px] px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                adConsent === 'non-personalized'
-                  ? 'bg-[#232C3D] text-[#F4EFE6]'
-                  : 'text-[#94A3B8] hover:text-[#F4EFE6]'
-              }`}
-            >
-              Non-Personalized
-            </button>
-          </div>
-        </div>
-
         <div className="flex flex-col gap-2.5">
           <button
             type="button"
@@ -217,14 +164,30 @@ export const CraftPauseModal: FC<CraftPauseModalProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onResetWorkshop}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-transparent hover:bg-[#111620] text-[#94A3B8] hover:text-[#FCA5A5] text-xs font-medium transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset All Discoveries</span>
-          </button>
+          <div className="pt-2 mt-1 border-t border-[#F4EFE6]/10 flex items-center justify-between gap-2">
+            {onOpenPrivacy ? (
+              <button
+                type="button"
+                data-testid="pause-privacy-btn"
+                onClick={onOpenPrivacy}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#64748B] hover:text-[#14B8A6] underline underline-offset-2 transition-colors cursor-pointer"
+              >
+                Privacy Policy
+              </button>
+            ) : (
+              <span />
+            )}
+
+            <button
+              type="button"
+              data-testid="pause-reset-progress-btn"
+              onClick={onResetWorkshop}
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-transparent hover:bg-[#2A171B]/60 text-[#64748B] hover:text-[#FCA5A5] text-xs font-medium transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Progress</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

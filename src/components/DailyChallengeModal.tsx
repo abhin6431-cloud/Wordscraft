@@ -4,86 +4,35 @@ import {
   Check,
   Copy,
   HelpCircle,
-  PlayCircle,
   RotateCcw,
   Sparkles,
   X,
 } from 'lucide-react';
-import { adMobService } from '../game/adMobService';
 import {
   buildShareableScoreText,
   type DailyChallengeProgress,
 } from '../game/dailyChallenge';
 import { STARTER_PACKS } from '../game/craftEngine';
 
-const DAILY_HINT_SESSION_KEY = 'ai-craft:daily-hint-unlocked:v1';
-
-function isHintUnlockedInSession(key: string): boolean {
-  try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return false;
-    const raw = window.sessionStorage.getItem(DAILY_HINT_SESSION_KEY);
-    if (!raw) return false;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.includes(key);
-  } catch {
-    return false;
-  }
-}
-
-function markHintUnlockedInSession(key: string): void {
-  try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return;
-    const raw = window.sessionStorage.getItem(DAILY_HINT_SESSION_KEY);
-    const list: string[] = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(list)) {
-      window.sessionStorage.setItem(DAILY_HINT_SESSION_KEY, JSON.stringify([key]));
-      return;
-    }
-    if (!list.includes(key)) {
-      window.sessionStorage.setItem(
-        DAILY_HINT_SESSION_KEY,
-        JSON.stringify([...list.slice(-14), key])
-      );
-    }
-  } catch {
-    // Ignore storage errors
-  }
-}
-
 interface DailyChallengeModalProps {
   progress: DailyChallengeProgress;
-  isOnline?: boolean;
   onResetChallenge: () => void;
   onClose: () => void;
 }
 
 export const DailyChallengeModal: FC<DailyChallengeModalProps> = ({
   progress,
-  isOnline = true,
   onResetChallenge,
   onClose,
 }) => {
   const hintKey = `${progress.dateKey}:${progress.packId}`;
-  const [hintUnlocked, setHintUnlocked] = useState<boolean>(() =>
-    isHintUnlockedInSession(hintKey)
-  );
-  const [showHint, setShowHint] = useState<boolean>(() =>
-    isHintUnlockedInSession(hintKey)
-  );
-  const [isLoadingAd, setIsLoadingAd] = useState(false);
-  const [adNotice, setAdNotice] = useState<string | null>(null);
+  const [showHint, setShowHint] = useState<boolean>(false);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'select'>('idle');
   const copyTimerRef = useRef<number | null>(null);
-  const mountedRef = useRef(true);
 
   useEffect(() => {
-    mountedRef.current = true;
-    const unlocked = isHintUnlockedInSession(hintKey);
-    setHintUnlocked(unlocked);
-    setShowHint(unlocked);
-    setAdNotice(null);
+    setShowHint(false);
     return () => {
-      mountedRef.current = false;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
@@ -130,43 +79,6 @@ export const DailyChallengeModal: FC<DailyChallengeModalProps> = ({
 
     setCopyState(ok ? 'copied' : 'select');
     scheduleCopyReset();
-  };
-
-  const handleUnlockHintWithAd = async () => {
-    if (hintUnlocked) {
-      setShowHint((prev) => !prev);
-      return;
-    }
-    if (isLoadingAd) return;
-
-    if (!isOnline) {
-      setAdNotice('Reconnect to the internet to watch a rewarded ad for today’s hint.');
-      return;
-    }
-
-    setAdNotice(null);
-    setIsLoadingAd(true);
-    try {
-      const result = await adMobService.showRewardedAd(
-        'daily_challenge_hint',
-        'Unlock Daily Challenge Hint'
-      );
-      if (!mountedRef.current) return;
-
-      if (result.rewarded) {
-        markHintUnlockedInSession(hintKey);
-        setHintUnlocked(true);
-        setShowHint(true);
-      } else if (result.reason === 'offline') {
-        setAdNotice('Reconnect to the internet to watch a rewarded ad for today’s hint.');
-      } else {
-        setAdNotice('Watch the full ad to unlock today’s hint.');
-      }
-    } finally {
-      if (mountedRef.current) {
-        setIsLoadingAd(false);
-      }
-    }
   };
 
   return (
@@ -246,41 +158,20 @@ export const DailyChallengeModal: FC<DailyChallengeModalProps> = ({
           />
         </div>
 
-        {/* Rewarded Ad Hint Section */}
+        {/* Direct Hint Section */}
         {progress.hint && (
           <div className="mb-4">
             <button
               type="button"
-              data-testid="daily-watch-ad-hint"
-              disabled={isLoadingAd}
-              onClick={() => void handleUnlockHintWithAd()}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14B8A6] hover:text-[#2DD4BF] transition-colors cursor-pointer disabled:opacity-60"
+              data-testid="daily-hint-btn"
+              aria-expanded={showHint}
+              onClick={() => setShowHint((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14B8A6] hover:text-[#2DD4BF] transition-colors cursor-pointer"
             >
-              {hintUnlocked ? (
-                <HelpCircle className="w-3.5 h-3.5" />
-              ) : (
-                <PlayCircle className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {hintUnlocked
-                  ? showHint
-                    ? 'Hide Chef/Alchemist Hint'
-                    : 'Show Unlocked Hint'
-                  : isLoadingAd
-                    ? 'Opening Rewarded Ad...'
-                    : 'Watch Ad for Hint'}
-              </span>
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span>{showHint ? 'Hide Hint' : 'Show Hint'}</span>
             </button>
-            {adNotice && (
-              <p
-                role="status"
-                data-testid="daily-ad-notice"
-                className="mt-2 rounded-lg bg-[#2A171B] border border-[#EF4444]/35 px-3 py-2 text-xs text-[#FECACA]"
-              >
-                {adNotice}
-              </p>
-            )}
-            {hintUnlocked && showHint && (
+            {showHint && (
               <p
                 data-testid="daily-hint-content"
                 className="mt-2 rounded-lg bg-[#111620] border border-[#14B8A6]/30 px-3 py-2 text-xs text-[#E7DFD3] leading-relaxed"
