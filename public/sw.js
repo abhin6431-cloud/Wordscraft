@@ -1,4 +1,4 @@
-const CACHE_NAME = 'words-craft-pwa-v3';
+const CACHE_NAME = 'words-craft-pwa-v4';
 
 const PRECACHE_ASSETS = [
   '/',
@@ -10,8 +10,10 @@ const PRECACHE_ASSETS = [
   '/launchericon-72x72.png',
   '/launchericon-96x96.png',
   '/launchericon-144x144.png',
+  '/launchericon-180x180.png',
   '/launchericon-192x192.png',
   '/launchericon-512x512.png',
+  '/launchericon-maskable-512x512.png',
 ];
 
 self.addEventListener('install', (event) => {
